@@ -4,7 +4,7 @@
  * Displays and manages static/recurring PINs for service personnel.
  */
 
-import { api, type StaticPin } from '../services/api';
+import { api, type Lock, type StaticPin, type StaticPinLock } from '../services/api';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -13,13 +13,18 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
  */
 export async function StaticPinList(): Promise<string> {
   let pins: StaticPin[] = [];
+  let locks: Lock[] = [];
   let error: string | null = null;
 
   try {
-    pins = await api.getStaticPins();
+    [pins, locks] = await Promise.all([api.getStaticPins(), api.getLocks()]);
   } catch (e) {
     error = e instanceof Error ? e.message : 'Failed to load static PINs';
   }
+
+  // Page handlers read these to fill the edit form.
+  (window as any).__staticPins = pins;
+  (window as any).__locks = locks;
 
   if (error) {
     return `
@@ -55,8 +60,8 @@ export async function StaticPinList(): Promise<string> {
           </div>
         </div>
       ` : `
-        <div class="row g-4">
-          ${pins.map(pin => renderPinCard(pin)).join('')}
+        <div class="row g-4" id="pinCards">
+          ${renderPinCards(pins)}
         </div>
       `}
 
@@ -88,6 +93,21 @@ export async function StaticPinList(): Promise<string> {
                     <input type="number" class="form-control" id="pinSlot" min="1" max="50" value="1">
                     <div class="form-text">PIN slot to program on each managed lock.</div>
                   </div>
+                    <div class="mb-3">
+                      <label class="form-label">Locks</label>
+                      ${locks.length === 0 ? `
+                        <div class="form-text text-warning">No managed locks yet. Discover locks on the Locks page first.</div>
+                      ` : locks.map(l => `
+                        <div class="form-check">
+                          <input class="form-check-input lock-check" type="checkbox"
+                                 id="lock-${esc(l.id)}" value="${esc(l.id)}">
+                          <label class="form-check-label" for="lock-${esc(l.id)}">
+                            ${esc(l.name)} <small class="text-muted">(${l.total_slots} slots${l.online ? '' : ', offline'})</small>
+                          </label>
+                        </div>
+                      `).join('')}
+                      <div class="form-text">The PIN is programmed into the slot above on each selected lock.</div>
+                    </div>
                     <div class="form-check mb-3">
                       <input class="form-check-input" type="checkbox" id="alwaysActive">
                       <label class="form-check-label" for="alwaysActive">
@@ -130,28 +150,95 @@ export async function StaticPinList(): Promise<string> {
 }
 
 /**
+ * Render all PIN cards (also used to refresh them in place).
+ */
+export function renderPinCards(pins: StaticPin[]): string {
+  return pins.map(pin => renderPinCard(pin)).join('');
+}
+
+/**
+ * True when any PIN has lock work in progress, so the page should refresh quickly.
+ */
+export function pinsBusy(pins: StaticPin[]): boolean {
+  return pins.some(p => p.deleting || (p.locks || []).some(l =>
+    l.phase || l.removing || l.sync_status === 'pending'));
+}
+
+/**
+ * Card shown while a PIN is being deleted: the normal card, blurred, under
+ * per-lock progress.
+ */
+function renderDeletingCard(pin: StaticPin): string {
+  const locks = pin.locks || [];
+  const failed = locks.some(l => l.sync_status === 'failed' && !l.phase);
+  return `
+    <div class="col-md-6 col-lg-4">
+      <div class="position-relative h-100" aria-live="polite">
+        <div aria-hidden="true" style="filter: blur(3px); opacity: 0.45; pointer-events: none; height: 100%">
+          ${renderCardBody(pin, false)}
+        </div>
+        <div class="position-absolute top-0 start-0 w-100 h-100 d-flex flex-column justify-content-center p-3"
+             style="background: rgba(255,255,255,0.55)">
+          <div class="fw-bold mb-1">${failed ? 'Delete stuck' : 'Deleting'} “${esc(pin.name)}”…</div>
+          <div class="small text-muted mb-2">The PIN is removed once its code is cleared from every lock.</div>
+          ${locks.length === 0 ? '<div class="small">Finishing up…</div>' : locks.map(l => `
+            <div class="d-flex justify-content-between align-items-center small py-1 border-top">
+              <span>${esc(l.lock_name)} · slot ${l.slot_number}</span>
+              <span class="${l.sync_status === 'failed' && !l.phase ? 'text-danger' : ''}">${esc(lockStepText(l, true))}</span>
+            </div>
+          `).join('')}
+          ${failed ? `
+            <div class="d-flex gap-2 mt-2">
+              <button class="btn btn-sm btn-primary" onclick="retryPin('${esc(pin.id)}')">Retry</button>
+              <button class="btn btn-sm btn-outline-danger" onclick="forceDeletePin('${esc(pin.id)}')">Remove anyway</button>
+            </div>` : ''}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * Human text for where a lock write is.
+ */
+function lockStepText(l: StaticPinLock, deleting: boolean): string {
+  const verb = l.phase_op === 'clear' || deleting || l.removing ? 'clearing' : 'writing';
+  if (l.phase === 'queued') return `waiting to batch (≤30s), then ${verb}`;
+  if (l.phase === 'writing') return verb === 'clearing' ? 'clearing from lock…' : 'writing to lock…';
+  if (l.sync_status === 'failed') return 'failed' + (l.last_error ? ': ' + l.last_error.slice(0, 80) : '');
+  if (deleting || l.removing) return 'cleared';
+  if (l.sync_status === 'pending') return 'pending';
+  return l.sync_status;
+}
+
+/**
  * Render a single static PIN card.
  */
 function renderPinCard(pin: StaticPin): string {
+  if (pin.deleting) {
+    return renderDeletingCard(pin);
+  }
+  return `<div class="col-md-6 col-lg-4">${renderCardBody(pin, true)}</div>`;
+}
+
+function renderCardBody(pin: StaticPin, interactive: boolean): string {
   const scheduleText = pin.always_active 
     ? 'Always Active' 
     : formatSchedule(pin.schedules || []);
 
-  const schedulesJson = JSON.stringify(pin.schedules || []).replace(/"/g, '&quot;');
   const slotText = pin.slot_number ? `Slot ${pin.slot_number}` : 'Slot not set';
 
   return `
-    <div class="col-md-6 col-lg-4">
       <div class="card h-100 ${!pin.enabled ? 'opacity-50' : ''}">
         <div class="card-header d-flex justify-content-between align-items-center">
-          <span>${pin.name}</span>
+          <span>${esc(pin.name)}</span>
           <span class="badge ${pin.enabled ? 'bg-success' : 'bg-secondary'}">
             ${pin.enabled ? 'Active' : 'Disabled'}
           </span>
         </div>
         <div class="card-body">
           <div class="text-center mb-3">
-            <span class="pin-code">${pin.pin_code}</span>
+            <span class="pin-code">${esc(pin.pin_code)}</span>
           </div>
           <div class="mb-3">
             <small class="text-muted d-block">Schedule</small>
@@ -161,30 +248,72 @@ function renderPinCard(pin: StaticPin): string {
             <small class="text-muted d-block">Slot</small>
             <span>${slotText}</span>
           </div>
-          <div class="d-flex gap-2">
-            <button class="btn btn-sm btn-outline-primary flex-grow-1" 
-                    onclick="editPin('${pin.id}', '${pin.name}', '${pin.pin_code}', ${pin.always_active}, ${schedulesJson}, ${pin.slot_number ?? 1})">
+          <div class="mb-3">
+            <small class="text-muted d-block">Locks</small>
+            ${renderLocks(pin.locks || [])}
+          </div>
+          ${!interactive ? '' : `<div class="d-flex gap-2">
+            <button class="btn btn-sm btn-outline-primary flex-grow-1"
+                    onclick="editPin('${esc(pin.id)}')">
               Edit
             </button>
-            <button class="btn btn-sm btn-outline-danger" 
-                    onclick="deletePin('${pin.id}', '${pin.name}')">
-              🗑
+            <button class="btn btn-sm btn-outline-danger"
+                    onclick="deletePin('${esc(pin.id)}')" aria-label="Delete ${esc(pin.name)}">
+              Delete
             </button>
-          </div>
+          </div>`}
         </div>
         <div class="card-footer">
           <div class="form-check form-switch">
-            <input class="form-check-input" type="checkbox" id="enabled-${pin.id}"
-                   ${pin.enabled ? 'checked' : ''} 
-                   onchange="togglePin('${pin.id}', this.checked)">
-            <label class="form-check-label" for="enabled-${pin.id}">
+            <input class="form-check-input" type="checkbox" id="enabled-${esc(pin.id)}"
+                   ${pin.enabled ? 'checked' : ''}
+                   onchange="togglePin('${esc(pin.id)}', this.checked)">
+            <label class="form-check-label" for="enabled-${esc(pin.id)}">
               Enabled
             </label>
           </div>
         </div>
       </div>
-    </div>
   `;
+}
+
+/**
+ * Render a PIN's lock assignments with their sync status.
+ */
+function renderLocks(locks: StaticPinLock[]): string {
+  if (locks.length === 0) {
+    return '<span class="text-warning">Not assigned to any lock</span>';
+  }
+  const badge: Record<string, string> = {
+    synced: 'bg-success',
+    pending: 'bg-warning text-dark',
+    failed: 'bg-danger',
+  };
+  return locks.map(l => {
+    const busy = !!l.phase || l.removing;
+    const cls = busy ? 'bg-info text-dark' : (badge[l.sync_status] || 'bg-secondary');
+    const label = l.removing && !l.phase ? 'removing' : (l.phase ? lockStepText(l, false) : l.sync_status);
+    const title = l.last_error ? 'Error: ' + l.last_error : (l.last_synced_at ? 'Last synced ' + l.last_synced_at : '');
+    return `
+    <div class="d-flex justify-content-between align-items-center gap-2 py-1">
+      <span>${esc(l.lock_name)} <small class="text-muted">· slot ${l.slot_number}</small></span>
+      <span class="badge ${cls}" style="white-space: normal; text-align: right" title="${esc(title)}">
+        ${busy ? '<span class="spinner-border spinner-border-sm me-1" style="width: 0.7rem; height: 0.7rem" aria-hidden="true"></span>' : ''}${esc(label)}
+      </span>
+    </div>`;
+  }).join('');
+}
+
+/**
+ * Escape text for HTML (including attributes).
+ */
+function esc(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 /**

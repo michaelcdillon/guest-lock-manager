@@ -7,6 +7,7 @@
 
 import { Modal } from 'bootstrap';
 import { api } from './api';
+import { renderPinCards, pinsBusy } from '../components/static-pin-list';
 
 // Store modal instances for reuse
 const modals = new Map<string, Modal>();
@@ -177,11 +178,19 @@ async function deleteLock(id: string, name: string): Promise<void> {
 // Static PIN Page Handlers
 // ============================================================================
 
+function setLockChecks(lockIds: string[] | null): void {
+  document.querySelectorAll<HTMLInputElement>('.lock-check').forEach(cb => {
+    cb.checked = lockIds === null ? true : lockIds.includes(cb.value);
+  });
+}
+
 function showAddPinModal(): void {
   (document.getElementById('pinModalTitle') as HTMLElement).textContent = 'Add Static PIN';
   (document.getElementById('pinForm') as HTMLFormElement).reset();
   (document.getElementById('pinId') as HTMLInputElement).value = '';
   (document.getElementById('scheduleSection') as HTMLElement).style.display = 'block';
+  // New PINs default to every lock; the user can untick any.
+  setLockChecks(null);
   showModal('pinModal');
 }
 
@@ -191,68 +200,92 @@ interface Schedule {
   end_time: string;
 }
 
-function editPin(id: string, name: string, code: string, alwaysActive: boolean, schedules: Schedule[], slotNumber?: number): void {
-  (document.getElementById('pinModalTitle') as HTMLElement).textContent = 'Edit Static PIN';
-  (document.getElementById('pinId') as HTMLInputElement).value = id;
-  (document.getElementById('pinName') as HTMLInputElement).value = name;
-  (document.getElementById('pinCode') as HTMLInputElement).value = code;
-  (document.getElementById('pinSlot') as HTMLInputElement).value = String(slotNumber ?? 1);
-  (document.getElementById('alwaysActive') as HTMLInputElement).checked = alwaysActive;
-  (document.getElementById('scheduleSection') as HTMLElement).style.display = alwaysActive ? 'none' : 'block';
+function findStaticPin(id: string): import('./api').StaticPin | undefined {
+  const pins: import('./api').StaticPin[] = (window as any).__staticPins || [];
+  return pins.find(p => p.id === id);
+}
 
-  // Clear all day checkboxes
-  document.querySelectorAll<HTMLInputElement>('.day-check').forEach(cb => cb.checked = false);
-
-  // Set schedule values
-  if (schedules) {
-    schedules.forEach(s => {
-      (document.getElementById('day' + s.day_of_week) as HTMLInputElement).checked = true;
-      (document.getElementById('start' + s.day_of_week) as HTMLInputElement).value = s.start_time;
-      (document.getElementById('end' + s.day_of_week) as HTMLInputElement).value = s.end_time;
-    });
+function editPin(id: string): void {
+  const pin = findStaticPin(id);
+  if (!pin) {
+    alert('PIN not found; reload the page.');
+    return;
   }
+  (document.getElementById('pinForm') as HTMLFormElement).reset();
+  (document.getElementById('pinModalTitle') as HTMLElement).textContent = 'Edit Static PIN';
+  (document.getElementById('pinId') as HTMLInputElement).value = pin.id;
+  (document.getElementById('pinName') as HTMLInputElement).value = pin.name;
+  (document.getElementById('pinCode') as HTMLInputElement).value = pin.pin_code;
+  (document.getElementById('pinSlot') as HTMLInputElement).value = String(pin.slot_number ?? 1);
+  (document.getElementById('alwaysActive') as HTMLInputElement).checked = pin.always_active;
+  (document.getElementById('scheduleSection') as HTMLElement).style.display = pin.always_active ? 'none' : 'block';
+  setLockChecks(pin.lock_ids || []);
+
+  document.querySelectorAll<HTMLInputElement>('.day-check').forEach(cb => cb.checked = false);
+  (pin.schedules || []).forEach(s => {
+    (document.getElementById('day' + s.day_of_week) as HTMLInputElement).checked = true;
+    (document.getElementById('start' + s.day_of_week) as HTMLInputElement).value = s.start_time;
+    (document.getElementById('end' + s.day_of_week) as HTMLInputElement).value = s.end_time;
+  });
 
   showModal('pinModal');
 }
 
 async function savePin(): Promise<void> {
   const id = (document.getElementById('pinId') as HTMLInputElement).value;
-  const name = (document.getElementById('pinName') as HTMLInputElement).value;
-  const code = (document.getElementById('pinCode') as HTMLInputElement).value;
+  const name = (document.getElementById('pinName') as HTMLInputElement).value.trim();
+  const code = (document.getElementById('pinCode') as HTMLInputElement).value.trim();
   const slotNumber = parseInt((document.getElementById('pinSlot') as HTMLInputElement).value, 10);
   const alwaysActive = (document.getElementById('alwaysActive') as HTMLInputElement).checked;
+  const lockIds = Array.from(document.querySelectorAll<HTMLInputElement>('.lock-check:checked')).map(cb => cb.value);
 
+  if (!name) {
+    alert('Name is required.');
+    return;
+  }
+  if (!/^[0-9]{4,8}$/.test(code)) {
+    alert('PIN code must be 4-8 digits.');
+    return;
+  }
   if (!Number.isFinite(slotNumber) || slotNumber <= 0) {
     alert('Slot number must be a positive number.');
     return;
   }
 
-  // Build schedules
   const schedules: Schedule[] = [];
   if (!alwaysActive) {
     document.querySelectorAll<HTMLInputElement>('.day-check:checked').forEach(cb => {
-      const day = parseInt(cb.dataset.day || '0');
+      const day = parseInt(cb.dataset.day || '0', 10);
       schedules.push({
         day_of_week: day,
         start_time: (document.getElementById('start' + day) as HTMLInputElement).value,
         end_time: (document.getElementById('end' + day) as HTMLInputElement).value,
       });
     });
+    if (schedules.length === 0) {
+      alert('Pick at least one day, or tick Always Active.');
+      return;
+    }
+  }
+
+  if (lockIds.length === 0 && !confirm('This PIN is not assigned to any lock, so it will not be programmed anywhere. Save anyway?')) {
+    return;
   }
 
   const data: Partial<import('./api').StaticPin> = {
     name,
     pin_code: code,
-    enabled: true,
     always_active: alwaysActive,
     slot_number: slotNumber,
+    schedules,
+    lock_ids: lockIds,
   };
 
   try {
     if (id) {
       await api.updateStaticPin(id, data);
     } else {
-      await api.createStaticPin(data);
+      await api.createStaticPin({ ...data, enabled: true });
     }
     hideModal('pinModal');
     location.reload();
@@ -270,16 +303,84 @@ async function togglePin(id: string, enabled: boolean): Promise<void> {
   }
 }
 
-async function deletePin(id: string, name: string): Promise<void> {
-  if (!confirm(`Delete static PIN "${name}"?`)) {
+async function deletePin(id: string): Promise<void> {
+  const pin = findStaticPin(id);
+  const name = pin?.name ?? 'this PIN';
+  const locks = (pin?.locks || []).map(l => `  • ${l.lock_name} (slot ${l.slot_number})`).join('\n');
+  const msg = locks
+    ? `Delete static PIN "${name}"?\n\nIts code will be cleared from:\n${locks}\n\nThe card stays, blurred, until every lock confirms.`
+    : `Delete static PIN "${name}"? It isn't on any lock.`;
+  if (!confirm(msg)) {
     return;
   }
 
   try {
     await api.deleteStaticPin(id);
-    location.reload();
+    await refreshStaticPins();
   } catch (error) {
     alert('Delete failed: ' + (error instanceof Error ? error.message : 'Unknown error'));
+  }
+}
+
+async function retryPin(id: string): Promise<void> {
+  try {
+    await api.retryStaticPin(id);
+    await refreshStaticPins();
+  } catch (error) {
+    alert('Retry failed: ' + (error instanceof Error ? error.message : 'Unknown error'));
+  }
+}
+
+async function forceDeletePin(id: string): Promise<void> {
+  const name = findStaticPin(id)?.name ?? 'this PIN';
+  if (!confirm(`Remove "${name}" without clearing it from the locks?\n\nIts code may stay on the lock(s) until you clear it there.`)) {
+    return;
+  }
+  try {
+    await api.deleteStaticPin(id, true);
+    await refreshStaticPins();
+  } catch (error) {
+    alert('Remove failed: ' + (error instanceof Error ? error.message : 'Unknown error'));
+  }
+}
+
+// Live refresh of the static PIN cards: every 2s while lock work is in
+// progress, every 10s otherwise. Only the cards are re-rendered, so an open
+// modal is left alone.
+let pinPollTimer: number | null = null;
+let lastPinsJson = '';
+
+function stopPinPolling(): void {
+  if (pinPollTimer !== null) {
+    window.clearTimeout(pinPollTimer);
+    pinPollTimer = null;
+  }
+}
+
+async function refreshStaticPins(): Promise<void> {
+  const container = document.getElementById('pinCards');
+  let busy = false;
+  try {
+    const pins = await api.getStaticPins();
+    busy = pinsBusy(pins);
+    const json = JSON.stringify(pins);
+    if (json !== lastPinsJson) {
+      const hadPins = ((window as any).__staticPins || []).length > 0;
+      lastPinsJson = json;
+      (window as any).__staticPins = pins;
+      if (!container || (pins.length === 0) !== !hadPins) {
+        // Switching between the empty state and the card grid: re-render the page.
+        location.reload();
+        return;
+      }
+      container.innerHTML = renderPinCards(pins);
+    }
+  } catch {
+    // Keep polling; the connection badge shows outages.
+  }
+  stopPinPolling();
+  if (document.getElementById('pinCards') || document.querySelector('.static-pin-list')) {
+    pinPollTimer = window.setTimeout(refreshStaticPins, busy ? 2000 : 10000);
   }
 }
 
@@ -348,6 +449,8 @@ export function initializePageHandlers(): void {
   (window as any).savePin = savePin;
   (window as any).togglePin = togglePin;
   (window as any).deletePin = deletePin;
+  (window as any).retryPin = retryPin;
+  (window as any).forceDeletePin = forceDeletePin;
 
   // Settings handlers
   (window as any).saveSettings = saveSettings;
@@ -369,10 +472,13 @@ export function initializePageListeners(pageName: string): void {
     }
   });
   modals.clear();
+  stopPinPolling();
 
   // Page-specific initialization
   switch (pageName) {
     case 'static-pins':
+      lastPinsJson = JSON.stringify((window as any).__staticPins || []);
+      pinPollTimer = window.setTimeout(refreshStaticPins, 2000);
       // Set up always-active toggle
       const alwaysActiveCheckbox = document.getElementById('alwaysActive');
       if (alwaysActiveCheckbox) {

@@ -5,14 +5,16 @@ import "time"
 
 // StaticPIN represents a user-defined, recurring PIN code.
 type StaticPIN struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	PINCode      string    `json:"pin_code"`
-	Enabled      bool      `json:"enabled"`
-	AlwaysActive bool      `json:"always_active"`
-	SlotNumber   int       `json:"slot_number"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	PINCode      string `json:"pin_code"`
+	Enabled      bool   `json:"enabled"`
+	AlwaysActive bool   `json:"always_active"`
+	SlotNumber   int    `json:"slot_number"`
+	// Deleting is set while the PIN's codes are being cleared before removal.
+	Deleting  bool      `json:"deleting"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // StaticPINSchedule represents a day/time window when a static PIN is active.
@@ -31,6 +33,12 @@ type StaticPINLock struct {
 	SlotNumber   int        `json:"slot_number"`
 	SyncStatus   string     `json:"sync_status"` // pending, synced, failed
 	LastSyncedAt *time.Time `json:"last_synced_at,omitempty"`
+	// AppliedState is what was last written to the lock: "set:<slot>:<code>",
+	// "clear:<slot>", or empty when unknown.
+	AppliedState string `json:"-"`
+	// Removing is set while the code is being cleared after the lock was unassigned.
+	Removing  bool    `json:"removing"`
+	LastError *string `json:"last_error,omitempty"`
 }
 
 // StaticPINWithSchedules combines a static PIN with its schedules.

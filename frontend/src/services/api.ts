@@ -84,12 +84,34 @@ export interface StaticPin {
   enabled: boolean;
   always_active: boolean;
   slot_number?: number;
+  /** True while its codes are being cleared from the locks before removal. */
+  deleting?: boolean;
   schedules?: PinSchedule[];
+  /** IDs of the locks this PIN is assigned to. Sent on create/update to choose locks. */
+  lock_ids?: string[];
+  /** Per-lock assignment details (read-only). */
+  locks?: StaticPinLock[];
+}
+
+/** A static PIN's assignment to one lock */
+export interface StaticPinLock {
+  lock_id: string;
+  lock_name: string;
+  slot_number: number;
+  sync_status: 'pending' | 'synced' | 'failed';
+  last_synced_at?: string;
+  last_error?: string;
+  /** The lock was unassigned; its code is being cleared. */
+  removing?: boolean;
+  /** In-progress lock write: waiting for the batch window, or being written. */
+  phase?: 'queued' | 'writing';
+  phase_op?: 'set' | 'clear';
+  phase_since?: string;
 }
 
 /** PIN schedule (day/time restriction) */
 export interface PinSchedule {
-  id: string;
+  id?: string;
   day_of_week: number;
   start_time: string;
   end_time: string;
@@ -197,7 +219,9 @@ export const api = {
     request<StaticPin>('POST', '/static-pins', data),
   updateStaticPin: (id: string, data: Partial<StaticPin>) =>
     request<StaticPin>('PUT', `/static-pins/${id}`, data),
-  deleteStaticPin: (id: string) => request<void>('DELETE', `/static-pins/${id}`),
+  deleteStaticPin: (id: string, force = false) =>
+    request<StaticPin | void>('DELETE', `/static-pins/${id}${force ? '?force=true' : ''}`),
+  retryStaticPin: (id: string) => request<void>('POST', `/static-pins/${id}/retry`),
 
   // Settings
   getSettings: () => request<Settings>('GET', '/settings'),

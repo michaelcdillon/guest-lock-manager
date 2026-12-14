@@ -63,7 +63,7 @@ func (r *StaticPINRepository) GetByID(ctx context.Context, id string) (*models.S
 // List retrieves all static PINs.
 func (r *StaticPINRepository) List(ctx context.Context) ([]models.StaticPINWithSchedules, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, name, pin_code, enabled, always_active, slot_number, created_at, updated_at
+		SELECT id, name, pin_code, enabled, always_active, slot_number, deleting, created_at, updated_at
 		FROM static_pins ORDER BY name
 	`)
 	if err != nil {
@@ -75,7 +75,7 @@ func (r *StaticPINRepository) List(ctx context.Context) ([]models.StaticPINWithS
 	for rows.Next() {
 		var pin models.StaticPINWithSchedules
 		if err := rows.Scan(&pin.ID, &pin.Name, &pin.PINCode, &pin.Enabled, &pin.AlwaysActive, &pin.SlotNumber,
-			&pin.CreatedAt, &pin.UpdatedAt); err != nil {
+			&pin.Deleting, &pin.CreatedAt, &pin.UpdatedAt); err != nil {
 			continue
 		}
 		pins = append(pins, pin)
@@ -208,7 +208,8 @@ func (r *StaticPINRepository) RemoveFromLock(ctx context.Context, staticPINID, l
 // GetLockAssignments retrieves all lock assignments for a static PIN.
 func (r *StaticPINRepository) GetLockAssignments(ctx context.Context, staticPINID string) ([]models.StaticPINLock, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT static_pin_id, lock_id, slot_number, sync_status, last_synced_at
+		SELECT static_pin_id, lock_id, slot_number, sync_status, last_synced_at, COALESCE(applied_state, ''),
+		       removing, last_error
 		FROM static_pin_locks WHERE static_pin_id = ?
 	`, staticPINID)
 	if err != nil {
@@ -219,13 +220,55 @@ func (r *StaticPINRepository) GetLockAssignments(ctx context.Context, staticPINI
 	var assignments []models.StaticPINLock
 	for rows.Next() {
 		var a models.StaticPINLock
-		if err := rows.Scan(&a.StaticPINID, &a.LockID, &a.SlotNumber, &a.SyncStatus, &a.LastSyncedAt); err != nil {
+		if err := rows.Scan(&a.StaticPINID, &a.LockID, &a.SlotNumber, &a.SyncStatus, &a.LastSyncedAt, &a.AppliedState, &a.Removing, &a.LastError); err != nil {
 			continue
 		}
 		assignments = append(assignments, a)
 	}
 
 	return assignments, nil
+}
+
+// MarkApplied records a successful lock write for an assignment.
+func (r *StaticPINRepository) MarkApplied(ctx context.Context, staticPINID, lockID, applied string) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE static_pin_locks SET
+			applied_state = ?,
+			sync_status = ?,
+			last_synced_at = ?,
+			last_error = NULL
+		WHERE static_pin_id = ? AND lock_id = ?
+	`, applied, models.StaticPINSyncSynced, time.Now().UTC(), staticPINID, lockID)
+	return err
+}
+
+// MarkFailed records a failed lock write for an assignment.
+func (r *StaticPINRepository) MarkFailed(ctx context.Context, staticPINID, lockID, msg string) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE static_pin_locks SET sync_status = ?, last_error = ?
+		WHERE static_pin_id = ? AND lock_id = ?
+	`, models.StaticPINSyncFailed, msg, staticPINID, lockID)
+	return err
+}
+
+// PurgeAssignment deletes an assignment row (after its code is cleared).
+func (r *StaticPINRepository) PurgeAssignment(ctx context.Context, staticPINID, lockID string) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM static_pin_locks WHERE static_pin_id = ? AND lock_id = ?`, staticPINID, lockID)
+	return err
+}
+
+// PurgeIfDeleting deletes a PIN marked deleting once it has no assignments left.
+func (r *StaticPINRepository) PurgeIfDeleting(ctx context.Context, staticPINID string) (bool, error) {
+	res, err := r.db.ExecContext(ctx, `
+		DELETE FROM static_pins
+		WHERE id = ? AND deleting = 1
+		  AND NOT EXISTS (SELECT 1 FROM static_pin_locks WHERE static_pin_id = ?)
+	`, staticPINID, staticPINID)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 // UpdateLockSyncStatus updates the sync status for a static PIN on a lock.
@@ -265,4 +308,12 @@ func (r *StaticPINRepository) ListPendingSync(ctx context.Context) ([]models.Sta
 	return assignments, nil
 }
 
-
+// ResetApplied forgets what was written for an assignment, so the scheduler
+// writes it again (used when the lock no longer matches).
+func (r *StaticPINRepository) ResetApplied(ctx context.Context, staticPINID, lockID string) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE static_pin_locks SET applied_state = NULL, sync_status = 'pending'
+		WHERE static_pin_id = ? AND lock_id = ?
+	`, staticPINID, lockID)
+	return err
+}

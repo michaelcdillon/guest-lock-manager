@@ -33,6 +33,15 @@ type PINOperation struct {
 	SlotNumber int
 	Operation  string // "set" or "clear"
 	GuestPINID string
+	// Started, if set, is called just before the operation is sent to the lock.
+	Started func()
+	// Done, if set, is called after the operation was attempted (err == nil on success).
+	Done func(err error)
+}
+
+// Queue adds an operation to the batch queue.
+func (m *Manager) Queue(op PINOperation) {
+	m.queueOperation(op)
 }
 
 // NewManager creates a new lock manager.
@@ -170,6 +179,11 @@ func (m *Manager) flushBatch() {
 		lock, err := m.lockRepo.GetByID(ctx, lockID)
 		if err != nil || lock == nil {
 			log.Printf("Lock not found: %s", lockID)
+			for _, op := range lockOps {
+				if op.Done != nil {
+					op.Done(fmt.Errorf("lock %s not found", lockID))
+				}
+			}
 			continue
 		}
 
@@ -189,6 +203,9 @@ func (m *Manager) flushBatch() {
 		}
 
 		for _, op := range lockOps {
+			if op.Started != nil {
+				op.Started()
+			}
 			var err error
 			if op.Operation == "set" {
 				err = primary.Set(ctx, op.SlotNumber, op.PINCode)
@@ -220,6 +237,9 @@ func (m *Manager) flushBatch() {
 
 			if op.GuestPINID != "" {
 				m.guestPINRepo.UpdateLockSyncStatus(ctx, op.GuestPINID, lockID, status, errMsg)
+			}
+			if op.Done != nil {
+				op.Done(err)
 			}
 		}
 	}
@@ -357,4 +377,32 @@ func (m *Manager) ClearStaticPIN(ctx context.Context, lockID string, slotNumber 
 	log.Printf("Queueing static PIN clear: lock=%s slot=%d", lockID, slotNumber)
 	m.queueOperation(op)
 	return nil
+}
+
+// NodeIDForLock resolves a managed lock's Z-Wave node ID via Home Assistant.
+func (m *Manager) NodeIDForLock(ctx context.Context, lockID string) (int, error) {
+	lk, err := m.lockRepo.GetByID(ctx, lockID)
+	if err != nil || lk == nil {
+		return 0, fmt.Errorf("lock %s not found", lockID)
+	}
+	haLocks, err := m.haClient.GetLocks(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("getting HA locks: %w", err)
+	}
+	for _, l := range haLocks {
+		if l.EntityID == lk.EntityID && l.Attributes.NodeID != nil {
+			return *l.Attributes.NodeID, nil
+		}
+	}
+	return 0, fmt.Errorf("lock %s (%s) has no Z-Wave node ID", lockID, lk.EntityID)
+}
+
+// CachedUserCodes returns the user code slots Z-Wave JS has cached for a
+// managed lock, without waking it.
+func (m *Manager) CachedUserCodes(ctx context.Context, lockID string) (map[int]UserCodeSlot, error) {
+	nodeID, err := m.NodeIDForLock(ctx, lockID)
+	if err != nil {
+		return nil, err
+	}
+	return m.zwaveClient.CachedUserCodes(ctx, nodeID)
 }

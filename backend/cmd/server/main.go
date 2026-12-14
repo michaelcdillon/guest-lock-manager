@@ -173,7 +173,7 @@ func main() {
 	}
 
 	// Initialize HTTP router with services
-	router := api.NewRouterWithServices(db, hub, *staticDir, syncService, calendarScheduler)
+	router := api.NewRouterWithServices(db, hub, *staticDir, syncService, calendarScheduler, staticPINScheduler)
 
 	// Create HTTP server
 	server := &http.Server{

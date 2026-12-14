@@ -2,18 +2,28 @@ package pin
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/robfig/cron/v3"
 	"github.com/guest-lock-manager/backend/internal/lock"
 	"github.com/guest-lock-manager/backend/internal/storage"
 	"github.com/guest-lock-manager/backend/internal/storage/models"
 	"github.com/guest-lock-manager/backend/internal/websocket"
+	"github.com/robfig/cron/v3"
 )
 
-// StaticPINScheduler manages static PIN activation based on day/time schedules.
+// StaticPINScheduler keeps locks in step with static PIN configuration.
+//
+// For every static PIN / lock assignment it compares the desired state (code
+// set in the slot while the PIN is enabled and inside its schedule, otherwise
+// cleared) with the applied state recorded in the database after the last
+// successful lock write, and queues only the difference. Because applied
+// state is persisted, restarts don't re-send codes, and edits (code, slot,
+// schedule, enabled) converge on the next reconcile.
 type StaticPINScheduler struct {
 	cron          *cron.Cron
 	staticPINRepo *storage.StaticPINRepository
@@ -21,9 +31,11 @@ type StaticPINScheduler struct {
 	evaluator     *ScheduleEvaluator
 	broadcaster   *websocket.EventBroadcaster
 
-	// Track current state of each static PIN (active on lock or not)
-	pinStates   map[string]bool // pinID -> isActiveOnLock
-	pinStatesMu sync.RWMutex
+	reconcileMu sync.Mutex
+	inflightMu  sync.Mutex
+	inflight    map[string]string // pinID|lockID -> desired state queued but not yet written
+	phases      map[string]Phase  // pinID|lockID -> where a queued write is
+	lastActive  map[string]bool   // pinID -> active at last reconcile (for broadcasts)
 }
 
 // NewStaticPINScheduler creates a new static PIN scheduler.
@@ -43,7 +55,9 @@ func NewStaticPINScheduler(
 		lockManager:   lockManager,
 		evaluator:     NewScheduleEvaluator(),
 		broadcaster:   broadcaster,
-		pinStates:     make(map[string]bool),
+		inflight:      make(map[string]string),
+		phases:        make(map[string]Phase),
+		lastActive:    make(map[string]bool),
 	}
 }
 
@@ -51,13 +65,12 @@ func NewStaticPINScheduler(
 func (s *StaticPINScheduler) Start() {
 	log.Println("Starting static PIN scheduler...")
 
-	// Check for schedule changes every minute
-	s.cron.AddFunc("@every 1m", func() {
-		s.evaluateSchedules()
-	})
-
-	// Initial evaluation
-	go s.evaluateSchedules()
+	// Schedule windows are minute-granular; reconcile every minute.
+	s.cron.AddFunc("@every 1m", s.reconcile)
+	go func() {
+		s.verifyApplied()
+		s.reconcile()
+	}()
 
 	s.cron.Start()
 	log.Println("Static PIN scheduler started")
@@ -71,126 +84,227 @@ func (s *StaticPINScheduler) Stop() {
 	log.Println("Static PIN scheduler stopped")
 }
 
-// evaluateSchedules checks all static PINs and syncs/unsyncs them from locks as needed.
-func (s *StaticPINScheduler) evaluateSchedules() {
-	ctx := context.Background()
-
-	// Get all enabled static PINs
-	pins, err := s.staticPINRepo.ListEnabled(ctx)
-	if err != nil {
-		log.Printf("Failed to list static PINs: %v", err)
-		return
-	}
-
-	now := time.Now()
-
-	for _, pin := range pins {
-		shouldBeActive := s.evaluator.IsStaticPINActive(&pin, now)
-		wasActive := s.getPinState(pin.ID)
-
-		if shouldBeActive && !wasActive {
-			// PIN just became active - sync to locks
-			s.activatePin(ctx, &pin)
-		} else if !shouldBeActive && wasActive {
-			// PIN just became inactive - remove from locks
-			s.deactivatePin(ctx, &pin)
-		}
-	}
-}
-
-// activatePin syncs a static PIN to all assigned locks.
-func (s *StaticPINScheduler) activatePin(ctx context.Context, pin *models.StaticPINWithSchedules) {
-	log.Printf("Activating static PIN: %s (%s)", pin.ID, pin.Name)
-
-	assignments, err := s.staticPINRepo.GetLockAssignments(ctx, pin.ID)
-	if err != nil {
-		log.Printf("Failed to get lock assignments for PIN %s: %v", pin.ID, err)
-		return
-	}
-
-	for _, assignment := range assignments {
-		if s.lockManager != nil {
-			if err := s.lockManager.SetStaticPIN(ctx, assignment.LockID, pin.PINCode, assignment.SlotNumber, pin.ID); err != nil {
-				log.Printf("Failed to set static PIN on lock %s: %v", assignment.LockID, err)
-				s.staticPINRepo.UpdateLockSyncStatus(ctx, pin.ID, assignment.LockID, models.StaticPINSyncFailed)
-				continue
-			}
-			s.staticPINRepo.UpdateLockSyncStatus(ctx, pin.ID, assignment.LockID, models.StaticPINSyncSynced)
-		}
-	}
-
-	s.setPinState(pin.ID, true)
-
-	// Broadcast activation
-	if s.broadcaster != nil {
-		s.broadcaster.BroadcastPINStatusChanged(pin.ID, "static", "inactive", "active", pin.Name)
-	}
-}
-
-// deactivatePin removes a static PIN from all assigned locks.
-func (s *StaticPINScheduler) deactivatePin(ctx context.Context, pin *models.StaticPINWithSchedules) {
-	log.Printf("Deactivating static PIN: %s (%s)", pin.ID, pin.Name)
-
-	assignments, err := s.staticPINRepo.GetLockAssignments(ctx, pin.ID)
-	if err != nil {
-		log.Printf("Failed to get lock assignments for PIN %s: %v", pin.ID, err)
-		return
-	}
-
-	for _, assignment := range assignments {
-		if s.lockManager != nil {
-			if err := s.lockManager.ClearStaticPIN(ctx, assignment.LockID, assignment.SlotNumber, pin.ID); err != nil {
-				log.Printf("Failed to clear static PIN from lock %s: %v", assignment.LockID, err)
-				continue
-			}
-			s.staticPINRepo.UpdateLockSyncStatus(ctx, pin.ID, assignment.LockID, models.StaticPINSyncPending)
-		}
-	}
-
-	s.setPinState(pin.ID, false)
-
-	// Broadcast deactivation
-	if s.broadcaster != nil {
-		s.broadcaster.BroadcastPINStatusChanged(pin.ID, "static", "active", "inactive", pin.Name)
-	}
-}
-
-// getPinState returns the current active state of a PIN.
-func (s *StaticPINScheduler) getPinState(pinID string) bool {
-	s.pinStatesMu.RLock()
-	defer s.pinStatesMu.RUnlock()
-	return s.pinStates[pinID]
-}
-
-// setPinState updates the current active state of a PIN.
-func (s *StaticPINScheduler) setPinState(pinID string, active bool) {
-	s.pinStatesMu.Lock()
-	defer s.pinStatesMu.Unlock()
-	s.pinStates[pinID] = active
-}
-
-// ForceEvaluate triggers an immediate schedule evaluation.
-// Useful after creating or updating a static PIN.
+// ForceEvaluate triggers an immediate reconcile, e.g. after an API change.
 func (s *StaticPINScheduler) ForceEvaluate() {
-	go s.evaluateSchedules()
+	go s.reconcile()
 }
 
-// InitializeStates loads the initial state for all enabled static PINs.
-// Should be called after starting the scheduler.
-func (s *StaticPINScheduler) InitializeStates(ctx context.Context) error {
-	pins, err := s.staticPINRepo.ListEnabled(ctx)
+// InitializeStates is kept for compatibility; applied state now lives in the database.
+func (s *StaticPINScheduler) InitializeStates(ctx context.Context) error { return nil }
+
+// Phase says where a queued lock write is.
+type Phase struct {
+	State string    // "queued" (waiting for the batch window) or "writing"
+	Op    string    // "set" or "clear"
+	Since time.Time // when it entered this state
+}
+
+// Phase reports the in-progress lock write for an assignment, if any.
+func (s *StaticPINScheduler) Phase(pinID, lockID string) (Phase, bool) {
+	s.inflightMu.Lock()
+	defer s.inflightMu.Unlock()
+	p, ok := s.phases[pinID+"|"+lockID]
+	return p, ok
+}
+
+func (s *StaticPINScheduler) setPhase(key string, p *Phase) {
+	s.inflightMu.Lock()
+	defer s.inflightMu.Unlock()
+	if p == nil {
+		delete(s.phases, key)
+	} else {
+		s.phases[key] = *p
+	}
+}
+
+func setState(slot int, code string) string { return fmt.Sprintf("set:%d:%s", slot, code) }
+func clearState(slot int) string            { return fmt.Sprintf("clear:%d", slot) }
+
+// parseState returns the operation ("set"/"clear"/"") and slot of an applied state.
+func parseState(st string) (op string, slot int) {
+	parts := strings.SplitN(st, ":", 3)
+	if len(parts) < 2 {
+		return "", 0
+	}
+	n, err := strconv.Atoi(parts[1])
 	if err != nil {
-		return err
+		return "", 0
+	}
+	return parts[0], n
+}
+
+func (s *StaticPINScheduler) reconcile() {
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
+
+	ctx := context.Background()
+	pins, err := s.staticPINRepo.List(ctx)
+	if err != nil {
+		log.Printf("Static PIN reconcile: list failed: %v", err)
+		return
 	}
 
 	now := time.Now()
-	for _, pin := range pins {
-		isActive := s.evaluator.IsStaticPINActive(&pin, now)
-		s.setPinState(pin.ID, isActive)
-	}
+	for i := range pins {
+		pin := &pins[i]
+		active := s.evaluator.IsStaticPINActive(pin, now) && !pin.Deleting
+		if !pin.Deleting {
+			s.broadcastTransition(pin, active)
+		}
 
-	return nil
+		assignments, err := s.staticPINRepo.GetLockAssignments(ctx, pin.ID)
+		if err != nil {
+			log.Printf("Static PIN reconcile: assignments for %s failed: %v", pin.ID, err)
+			continue
+		}
+		for _, a := range assignments {
+			s.reconcileAssignment(ctx, pin, a, active && !a.Removing)
+		}
+		if pin.Deleting {
+			if purged, _ := s.staticPINRepo.PurgeIfDeleting(ctx, pin.ID); purged {
+				log.Printf("Static PIN %q deleted (codes cleared from all locks)", pin.Name)
+			}
+		}
+	}
 }
 
+func (s *StaticPINScheduler) reconcileAssignment(ctx context.Context, pin *models.StaticPINWithSchedules, a models.StaticPINLock, active bool) {
+	want := clearState(a.SlotNumber)
+	if active {
+		want = setState(a.SlotNumber, pin.PINCode)
+	}
 
+	removal := pin.Deleting || a.Removing
+	appliedOp, _ := parseState(a.AppliedState)
+	key := pin.ID + "|" + a.LockID
 
+	s.inflightMu.Lock()
+	_, busy := s.inflight[key]
+	s.inflightMu.Unlock()
+
+	// Being removed and nothing of ours is on (or on its way to) the lock:
+	// drop the row now. If a write is still queued, wait for it; its Done
+	// triggers another reconcile, which then clears the code.
+	if removal && appliedOp != "set" && !busy {
+		_ = s.staticPINRepo.PurgeAssignment(ctx, pin.ID, a.LockID)
+		return
+	}
+	if a.AppliedState == want {
+		return
+	}
+	// Never written and should be absent: assume the slot is empty rather
+	// than waking the lock to clear it.
+	if a.AppliedState == "" && !active {
+		_ = s.staticPINRepo.MarkApplied(ctx, pin.ID, a.LockID, want)
+		return
+	}
+
+	s.inflightMu.Lock()
+	if s.inflight[key] == want {
+		s.inflightMu.Unlock()
+		return
+	}
+	s.inflight[key] = want
+	s.inflightMu.Unlock()
+
+	// If the PIN moved slots, clear the code from the old slot first.
+	if op, oldSlot := parseState(a.AppliedState); op == "set" && oldSlot != a.SlotNumber {
+		log.Printf("Static PIN %q: slot moved %d -> %d on lock %s; clearing old slot", pin.Name, oldSlot, a.SlotNumber, a.LockID)
+		s.lockManager.Queue(lock.PINOperation{LockID: a.LockID, SlotNumber: oldSlot, Operation: "clear"})
+	}
+
+	op := lock.PINOperation{LockID: a.LockID, SlotNumber: a.SlotNumber, Operation: "clear"}
+	if active {
+		op.Operation = "set"
+		op.PINCode = pin.PINCode
+	}
+	pinID, lockID, name := pin.ID, a.LockID, pin.Name
+	opName := op.Operation
+	s.setPhase(key, &Phase{State: "queued", Op: opName, Since: time.Now()})
+	op.Started = func() {
+		s.setPhase(key, &Phase{State: "writing", Op: opName, Since: time.Now()})
+	}
+	op.Done = func(err error) {
+		s.inflightMu.Lock()
+		if s.inflight[key] == want {
+			delete(s.inflight, key)
+			delete(s.phases, key)
+		}
+		s.inflightMu.Unlock()
+
+		ctx := context.Background()
+		if err != nil {
+			log.Printf("Static PIN %q %s on lock %s slot %d failed: %v", name, opName, lockID, op.SlotNumber, err)
+			_ = s.staticPINRepo.MarkFailed(ctx, pinID, lockID, err.Error())
+			return
+		}
+		_ = s.staticPINRepo.MarkApplied(ctx, pinID, lockID, want)
+		if removal {
+			_ = s.staticPINRepo.PurgeAssignment(ctx, pinID, lockID)
+			if purged, _ := s.staticPINRepo.PurgeIfDeleting(ctx, pinID); purged {
+				log.Printf("Static PIN %q deleted (codes cleared from all locks)", name)
+			}
+		}
+		// The config may have changed while this write was queued.
+		s.ForceEvaluate()
+	}
+
+	log.Printf("Static PIN %q: queueing %s on lock %s slot %d", pin.Name, op.Operation, a.LockID, a.SlotNumber)
+	_ = s.staticPINRepo.UpdateLockSyncStatus(ctx, pin.ID, a.LockID, models.StaticPINSyncPending)
+	s.lockManager.Queue(op)
+}
+
+// verifyApplied compares what the database says was written with what
+// Z-Wave JS has cached for each lock (no radio traffic). Where the cache
+// shows the slot empty or holding another code, the applied state is reset
+// so the next reconcile writes it again.
+func (s *StaticPINScheduler) verifyApplied() {
+	ctx := context.Background()
+	pins, err := s.staticPINRepo.List(ctx)
+	if err != nil {
+		return
+	}
+	caches := map[string]map[int]lock.UserCodeSlot{}
+	for _, pin := range pins {
+		assignments, err := s.staticPINRepo.GetLockAssignments(ctx, pin.ID)
+		if err != nil {
+			continue
+		}
+		for _, a := range assignments {
+			op, slot := parseState(a.AppliedState)
+			if op != "set" {
+				continue
+			}
+			cache, ok := caches[a.LockID]
+			if !ok {
+				cache, err = s.lockManager.CachedUserCodes(ctx, a.LockID)
+				if err != nil {
+					log.Printf("Verify: can't read cached codes for lock %s: %v", a.LockID, err)
+				}
+				caches[a.LockID] = cache
+			}
+			sl, known := cache[slot]
+			if !known || sl.Status == nil {
+				continue
+			}
+			if sl.InUse() && (sl.Code == pin.PINCode || sl.Masked()) {
+				continue
+			}
+			log.Printf("Verify: static PIN %q is recorded on lock %s slot %d, but the lock cache disagrees; will rewrite", pin.Name, a.LockID, slot)
+			_ = s.staticPINRepo.ResetApplied(ctx, pin.ID, a.LockID)
+		}
+	}
+}
+
+func (s *StaticPINScheduler) broadcastTransition(pin *models.StaticPINWithSchedules, active bool) {
+	was, known := s.lastActive[pin.ID]
+	s.lastActive[pin.ID] = active
+	if !known || was == active || s.broadcaster == nil {
+		return
+	}
+	from, to := "inactive", "active"
+	if !active {
+		from, to = "active", "inactive"
+	}
+	s.broadcaster.BroadcastPINStatusChanged(pin.ID, "static", from, to, pin.Name)
+}

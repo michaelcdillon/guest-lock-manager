@@ -4,11 +4,11 @@ import (
 	"context"
 	"log"
 
-	"github.com/robfig/cron/v3"
 	"github.com/guest-lock-manager/backend/internal/lock"
 	"github.com/guest-lock-manager/backend/internal/storage"
 	"github.com/guest-lock-manager/backend/internal/storage/models"
 	"github.com/guest-lock-manager/backend/internal/websocket"
+	"github.com/robfig/cron/v3"
 )
 
 // StatusScheduler manages PIN activation and expiration.
@@ -186,16 +186,14 @@ func (s *StatusScheduler) syncPendingOperations() {
 	}
 
 	ctx := context.Background()
-	
+
 	// Sync guest PINs
 	if err := s.lockManager.SyncGuestPINs(ctx); err != nil {
 		log.Printf("Failed to sync guest PINs: %v", err)
 	}
 
-	// Sync static PINs
-	if err := s.lockManager.SyncStaticPINs(ctx); err != nil {
-		log.Printf("Failed to sync static PINs: %v", err)
-	}
+	// Static PINs are reconciled only by StaticPINScheduler; queueing them
+	// here as well sent every static write to the lock twice.
 }
 
 // safeString returns the string value or empty string if nil.
@@ -205,4 +203,3 @@ func safeString(s *string) string {
 	}
 	return *s
 }
-
