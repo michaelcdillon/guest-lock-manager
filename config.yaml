@@ -47,7 +47,7 @@ map:
 # Environment variables & options
 options:
   log_level: info
-  zwave_js_ui_ws_url: "ws://a0d7b954-zwavejs2mqtt:3000"
+  zwave_js_ui_ws_url: "ws://localhost:3000"
 
 schema:
   log_level: list(debug|info|warning|error)
