@@ -38,3 +38,22 @@ api-health:
 api-status:
 	curl -s $(APP_URL)/api/status | jq .
 
+
+# --- Home Assistant dev loop (see scripts/ha-dev.sh) ---
+.PHONY: ha-deploy ha-logs ha-follow ha-info zw
+
+ha-deploy:
+	scripts/ha-dev.sh deploy
+
+ha-logs:
+	scripts/ha-dev.sh logs
+
+ha-follow:
+	scripts/ha-dev.sh follow
+
+ha-info:
+	scripts/ha-dev.sh info
+
+# Usage: make zw ARGS="get 72 30"
+zw:
+	scripts/ha-dev.sh zw $(ARGS)

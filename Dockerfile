@@ -24,6 +24,8 @@ RUN npm run build
 FROM golang:1.22-bookworm AS backend-builder
 
 ARG VERSION=dev
+# Supervisor passes BUILD_VERSION (from config.yaml) when building a local add-on.
+ARG BUILD_VERSION
 
 # Install build dependencies for CGO (required by go-sqlite3)
 RUN apt-get update \
@@ -38,7 +40,7 @@ RUN go mod download
 
 # Copy source and build
 COPY backend/ ./
-RUN CGO_ENABLED=1 GOOS=linux go build -ldflags="-s -w -X main.version=${VERSION}" -o /server ./cmd/server
+RUN CGO_ENABLED=1 GOOS=linux go build -ldflags="-s -w -X main.version=${BUILD_VERSION:-$VERSION}" -o /server ./cmd/server
 
 # -----------------------------------------------------------------------------
 # Stage 3: Production Runtime (distroless, glibc)
