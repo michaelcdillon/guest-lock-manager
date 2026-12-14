@@ -2,157 +2,207 @@ openapi: 3.1.0
 info:
   title: Guest Lock PIN Manager API
   description: |
-    REST API for the Guest Lock PIN Manager Home Assistant addon.
-    Manages calendar subscriptions, lock configurations, and PIN lifecycle.
-  version: 1.0.0
-  contact:
-    name: Guest Lock Manager
+    REST API for the Guest Lock PIN Manager Home Assistant add-on: calendar
+    subscriptions, guest stays and their codes, static PINs, lock slots, live
+    lock status and control, notifications and API tokens.
+
+    ## Authentication
+
+    * **Through the Home Assistant sidebar (ingress)** no token is needed: Home
+      Assistant has already signed the user in. The add-on recognises ingress
+      requests by their peer address (the Supervisor, `172.30.32.2`); proxy
+      headers are not trusted.
+    * **Anything else** (scripts, REST commands, a browser on port 8099) must
+      send an API token, as `Authorization: Bearer <token>` or `X-API-Key:
+      <token>`. The WebSocket (`/ws`) also accepts `?token=<token>`.
+    * Tokens are created and revoked in **Settings → API tokens**, only from
+      the sidebar (`/tokens` refuses token callers). Each has a scope:
+      * `read`: GET endpoints. PIN codes (`pin_code`, `custom_pin`, `code`,
+        `applied_code`), `phone_last4` and calendar feed `url`s are returned
+        as `••••`.
+      * `lock`: `read`, plus `POST /locks/{id}/lock`, `/unlock` and `/refresh`.
+      * `full`: every endpoint except `/tokens`.
+    * `GET /health` needs no token.
+
+    Missing, unknown, expired or revoked tokens get `401`; a token whose scope
+    is too low gets `403`.
+
+    ## Lock writes
+
+    Endpoints marked **writes to locks** change codes on physical locks,
+    usually after a short batching delay. Codes are never written for guests
+    before their stay starts.
+  version: 1.1.0
 
 servers:
   - url: /api
-    description: Home Assistant ingress-proxied API
+    description: Same origin as the web UI (through ingress, or http://<host>:8099/api)
+
+security:
+  - {}
+  - bearerToken: []
+  - apiKey: []
 
 tags:
   - name: calendars
-    description: Calendar subscription management
-  - name: locks
-    description: Lock discovery and configuration
-  - name: guest-pins
-    description: Guest PIN lifecycle
+    description: Calendar subscriptions
+  - name: guests
+    description: Guest stays from calendars and their codes
   - name: static-pins
-    description: Static PIN management
+    description: Static PINs (family, cleaners) with optional weekly schedules
+  - name: locks
+    description: Lock discovery, settings, live status and control
+  - name: slots
+    description: Lock PIN Management (the slot map)
+  - name: notifications
+    description: Home Assistant notifications
+  - name: tokens
+    description: API tokens (Home Assistant sidebar only)
   - name: system
-    description: System status and health
+    description: Health, status, settings, dashboard
 
 paths:
   # ============== CALENDARS ==============
   /calendars:
     get:
       tags: [calendars]
-      summary: List all calendar subscriptions
+      summary: List calendar subscriptions
       operationId: listCalendars
       responses:
         '200':
-          description: List of calendars
+          description: Calendars, by name
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  calendars:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Calendar'
+                type: array
+                items: { $ref: '#/components/schemas/Calendar' }
     post:
       tags: [calendars]
-      summary: Subscribe to a new calendar
+      summary: Subscribe to a calendar
+      description: The calendar is synced on its schedule; use `/calendars/{id}/sync` to sync now.
       operationId: createCalendar
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              $ref: '#/components/schemas/CalendarCreate'
+            schema: { $ref: '#/components/schemas/CalendarCreate' }
       responses:
         '201':
-          description: Calendar created
+          description: Created
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/Calendar'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '409':
-          description: Calendar URL already exists
+              schema: { $ref: '#/components/schemas/Calendar' }
+        '400': { $ref: '#/components/responses/BadRequest' }
 
   /calendars/{id}:
     parameters:
-      - $ref: '#/components/parameters/CalendarId'
+      - $ref: '#/components/parameters/Id'
     get:
       tags: [calendars]
-      summary: Get calendar details
+      summary: Get a calendar
       operationId: getCalendar
       responses:
         '200':
-          description: Calendar details
+          description: The calendar
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/Calendar'
-        '404':
-          $ref: '#/components/responses/NotFound'
+              schema: { $ref: '#/components/schemas/Calendar' }
+        '404': { $ref: '#/components/responses/NotFound' }
     put:
       tags: [calendars]
-      summary: Update calendar settings
+      summary: Update name, URL, interval or enabled
+      description: Use `/calendars/{id}/code-method` to change how guest codes are made.
       operationId: updateCalendar
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              $ref: '#/components/schemas/CalendarUpdate'
+            schema: { $ref: '#/components/schemas/CalendarUpdate' }
       responses:
-        '200':
-          description: Calendar updated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Calendar'
-        '404':
-          $ref: '#/components/responses/NotFound'
+        '204': { description: Updated }
+        '404': { $ref: '#/components/responses/NotFound' }
     delete:
       tags: [calendars]
-      summary: Unsubscribe from calendar
+      summary: Unsubscribe (writes to locks)
+      description: Clears this calendar's guests' codes from the locks, then deletes the calendar and its bookings.
       operationId: deleteCalendar
       responses:
-        '204':
-          description: Calendar deleted
-        '404':
-          $ref: '#/components/responses/NotFound'
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /calendars/{id}/sync:
     parameters:
-      - $ref: '#/components/parameters/CalendarId'
+      - $ref: '#/components/parameters/Id'
     post:
       tags: [calendars]
-      summary: Trigger immediate calendar sync
+      summary: Sync now
+      description: Starts a sync in the background. Blocked dates ("Not available", "Blocked") are skipped.
       operationId: syncCalendar
       responses:
-        '202':
+        '200':
           description: Sync started
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  message:
-                    type: string
-                    example: "Sync initiated"
-        '404':
-          $ref: '#/components/responses/NotFound'
+                  status: { type: string, const: syncing }
+        '404': { $ref: '#/components/responses/NotFound' }
 
-  /calendars/{id}/locks:
+  /calendars/{id}/code-method:
     parameters:
-      - $ref: '#/components/parameters/CalendarId'
-    get:
+      - $ref: '#/components/parameters/Id'
+    put:
       tags: [calendars]
-      summary: Get locks assigned to calendar
-      operationId: getCalendarLocks
+      summary: Choose how guest codes are made
+      description: |
+        Saves the method and syncs the calendar. Bookings that haven't checked
+        in get a code by the new method; guests staying now and codes set by
+        hand (`code_source: custom`) keep theirs.
+      operationId: setCalendarCodeMethod
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code_method]
+              properties:
+                code_method: { $ref: '#/components/schemas/CodeMethod' }
       responses:
         '200':
-          description: Assigned locks
+          description: Saved (and synced, unless `sync_error` is set)
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  locks:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/LockSummary'
+                  code_method: { $ref: '#/components/schemas/CodeMethod' }
+                  pins_updated: { type: integer }
+                  sync_error: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /calendars/{id}/locks:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [calendars]
+      summary: Locks linked to a calendar (deprecated)
+      deprecated: true
+      description: Kept for compatibility. Guest codes go on every lock with guest codes turned on (`PUT /locks/{id}/guest-codes`), whatever the calendar.
+      operationId: getCalendarLocks
+      responses:
+        '200':
+          description: Lock IDs
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: string }
     put:
       tags: [calendars]
-      summary: Update lock assignments for calendar
+      summary: Link locks to a calendar (deprecated, no effect)
+      deprecated: true
       operationId: updateCalendarLocks
       requestBody:
         required: true
@@ -164,174 +214,55 @@ paths:
               properties:
                 lock_ids:
                   type: array
-                  items:
-                    type: string
-                    format: uuid
+                  items: { type: string }
       responses:
-        '200':
-          description: Locks assigned
-        '404':
-          $ref: '#/components/responses/NotFound'
+        '204': { description: Saved }
 
-  # ============== LOCKS ==============
-  /locks:
-    get:
-      tags: [locks]
-      summary: List all managed locks
-      operationId: listLocks
-      responses:
-        '200':
-          description: List of locks
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  locks:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Lock'
-
-  /locks/discover:
-    post:
-      tags: [locks]
-      summary: Discover locks from Home Assistant
-      operationId: discoverLocks
-      responses:
-        '200':
-          description: Discovery results
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  discovered:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/DiscoveredLock'
-                  already_managed:
-                    type: integer
-
-  /locks/{id}:
-    parameters:
-      - $ref: '#/components/parameters/LockId'
-    get:
-      tags: [locks]
-      summary: Get lock details
-      operationId: getLock
-      responses:
-        '200':
-          description: Lock details
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Lock'
-        '404':
-          $ref: '#/components/responses/NotFound'
-    put:
-      tags: [locks]
-      summary: Update lock configuration
-      operationId: updateLock
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LockUpdate'
-      responses:
-        '200':
-          description: Lock updated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Lock'
-        '404':
-          $ref: '#/components/responses/NotFound'
-    delete:
-      tags: [locks]
-      summary: Remove lock from management
-      operationId: deleteLock
-      responses:
-        '204':
-          description: Lock removed
-        '404':
-          $ref: '#/components/responses/NotFound'
-
-  /locks/{id}/pins:
-    parameters:
-      - $ref: '#/components/parameters/LockId'
-    get:
-      tags: [locks]
-      summary: Get all PINs on a lock
-      operationId: getLockPins
-      responses:
-        '200':
-          description: PINs on lock
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  guest_pins:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/GuestPinSummary'
-                  static_pins:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/StaticPinSummary'
-                  available_slots:
-                    type: integer
-
-  # ============== GUEST PINS ==============
+  # ============== GUESTS ==============
   /guest-pins:
     get:
-      tags: [guest-pins]
-      summary: List all guest PINs
+      tags: [guests]
+      summary: List guest stays
+      description: By default, stays that haven't ended or ended in the last 48 hours, by check-in.
       operationId: listGuestPins
       parameters:
+        - name: scope
+          in: query
+          schema: { type: string, enum: [all] }
+          description: "`all` includes every past stay"
         - name: status
           in: query
-          schema:
-            type: string
-            enum: [pending, active, expired, conflict]
+          schema: { $ref: '#/components/schemas/GuestStatus' }
         - name: calendar_id
           in: query
-          schema:
-            type: string
-            format: uuid
+          schema: { type: string }
       responses:
         '200':
-          description: List of guest PINs
+          description: Stays
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  pins:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/GuestPin'
+                type: array
+                items: { $ref: '#/components/schemas/Guest' }
 
   /guest-pins/{id}:
     parameters:
-      - $ref: '#/components/parameters/GuestPinId'
+      - $ref: '#/components/parameters/Id'
     get:
-      tags: [guest-pins]
-      summary: Get guest PIN details
+      tags: [guests]
+      summary: Get a guest PIN (basic fields)
       operationId: getGuestPin
       responses:
         '200':
-          description: Guest PIN details
+          description: The guest PIN
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/GuestPin'
-        '404':
-          $ref: '#/components/responses/NotFound'
+              schema: { $ref: '#/components/schemas/GuestPinBasic' }
+        '404': { $ref: '#/components/responses/NotFound' }
     patch:
-      tags: [guest-pins]
-      summary: Update guest PIN (set custom code)
+      tags: [guests]
+      summary: Set a guest's code by hand (writes to locks if staying now)
+      description: The code must fit the guest code length and not be used by another current guest or a static PIN. Later syncs and code-method changes keep it.
       operationId: updateGuestPin
       requestBody:
         required: true
@@ -340,653 +271,1416 @@ paths:
             schema:
               type: object
               properties:
-                custom_pin:
-                  type: string
-                  pattern: '^\d{4,8}$'
-                  description: Owner-specified PIN override
+                custom_pin: { type: string, pattern: '^\d{4,8}$' }
+                status: { type: string, enum: [pending, active, expired] }
       responses:
         '200':
-          description: PIN updated
+          description: Updated
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/GuestPin'
-        '404':
-          $ref: '#/components/responses/NotFound'
+              schema: { $ref: '#/components/schemas/GuestPinBasic' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /guest-pins/{id}/regenerate:
     parameters:
-      - $ref: '#/components/parameters/GuestPinId'
+      - $ref: '#/components/parameters/Id'
     post:
-      tags: [guest-pins]
-      summary: Regenerate PIN code
+      tags: [guests]
+      summary: Give a guest a new random code (writes to locks if staying now)
       operationId: regenerateGuestPin
       responses:
         '200':
-          description: PIN regenerated
+          description: New code
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/GuestPin'
-        '400':
-          description: PIN not eligible for regeneration (check-in within 24h)
-        '404':
-          $ref: '#/components/responses/NotFound'
+              schema: { $ref: '#/components/schemas/Guest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The stay has ended or was cancelled
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /guest-pins/{id}/times:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [guests]
+      summary: Set early check-in / late checkout
+      description: |
+        Times are HH:MM on the check-in and checkout days; empty means the
+        default from Settings. They can't overlap the neighbouring stays (see
+        `limits` on the guest). Syncs keep them; they reset if the booking's
+        dates change. Sends a "Guest times changed" notification.
+      operationId: setGuestTimes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                early_checkin: { type: string, pattern: '^(\d{2}:\d{2})?$' }
+                late_checkout: { type: string, pattern: '^(\d{2}:\d{2})?$' }
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Guest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Outside the allowed range, or the stay has ended or was cancelled
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   # ============== STATIC PINS ==============
   /static-pins:
     get:
       tags: [static-pins]
-      summary: List all static PINs
+      summary: List static PINs
       operationId: listStaticPins
       responses:
         '200':
-          description: List of static PINs
+          description: Static PINs
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  pins:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/StaticPin'
+                type: array
+                items: { $ref: '#/components/schemas/StaticPin' }
     post:
       tags: [static-pins]
-      summary: Create a static PIN
+      summary: Create a static PIN (writes to locks)
       operationId: createStaticPin
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              $ref: '#/components/schemas/StaticPinCreate'
+            schema: { $ref: '#/components/schemas/StaticPinInput' }
       responses:
         '201':
-          description: Static PIN created
+          description: Created
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/StaticPin'
-        '400':
-          $ref: '#/components/responses/BadRequest'
+              schema: { $ref: '#/components/schemas/StaticPin' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /static-pins/{id}:
     parameters:
-      - $ref: '#/components/parameters/StaticPinId'
+      - $ref: '#/components/parameters/Id'
     get:
       tags: [static-pins]
-      summary: Get static PIN details
+      summary: Get a static PIN
       operationId: getStaticPin
       responses:
         '200':
-          description: Static PIN details
+          description: The static PIN
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/StaticPin'
-        '404':
-          $ref: '#/components/responses/NotFound'
+              schema: { $ref: '#/components/schemas/StaticPin' }
+        '404': { $ref: '#/components/responses/NotFound' }
     put:
       tags: [static-pins]
-      summary: Update static PIN
+      summary: Update a static PIN (writes to locks)
       operationId: updateStaticPin
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              $ref: '#/components/schemas/StaticPinUpdate'
+            schema: { $ref: '#/components/schemas/StaticPinInput' }
       responses:
-        '200':
-          description: Static PIN updated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/StaticPin'
-        '404':
-          $ref: '#/components/responses/NotFound'
+        '204': { description: Updated }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
     delete:
       tags: [static-pins]
-      summary: Delete static PIN
+      summary: Delete a static PIN (writes to locks)
+      description: "`202`: its codes are being cleared from the locks and it's removed once they are. `204`: it was on no lock and is gone."
       operationId: deleteStaticPin
       responses:
-        '204':
-          description: Static PIN deleted
-        '404':
-          $ref: '#/components/responses/NotFound'
+        '202':
+          description: Clearing from locks
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaticPin' }
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
 
-  # ============== SYSTEM ==============
-  /health:
-    get:
-      tags: [system]
-      summary: Health check
-      operationId: healthCheck
+  /static-pins/{id}/retry:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [static-pins]
+      summary: Retry failed writes now (writes to locks)
+      operationId: retryStaticPinSync
+      responses:
+        '202': { description: Retrying }
+
+  /static-pins/{id}/verify:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [static-pins]
+      summary: Check locks (reads slots back; wakes the locks)
+      description: A lock whose slot is missing or different is marked `mismatch` and left alone until re-written.
+      operationId: verifyStaticPin
       responses:
         '200':
-          description: Service healthy
+          description: One result per lock
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  status:
-                    type: string
-                    enum: [healthy, degraded]
-                  ha_connected:
-                    type: boolean
-                  db_connected:
-                    type: boolean
+                type: array
+                items: { $ref: '#/components/schemas/VerifyResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
 
-  /status:
+  /static-pins/{id}/locks/{lock_id}/rewrite:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - name: lock_id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [static-pins]
+      summary: Re-write a mismatched slot (writes to locks)
+      operationId: rewriteStaticPin
+      responses:
+        '202': { description: Queued }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  # ============== LOCKS ==============
+  /locks:
     get:
-      tags: [system]
-      summary: System status overview
-      operationId: getStatus
+      tags: [locks]
+      summary: List managed locks
+      operationId: listLocks
       responses:
         '200':
-          description: System status
+          description: Locks
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SystemStatus'
+                type: array
+                items: { $ref: '#/components/schemas/Lock' }
 
-  /settings:
-    get:
-      tags: [system]
-      summary: Get addon settings
-      operationId: getSettings
+  /locks/discover:
+    post:
+      tags: [locks]
+      summary: Discover locks in Home Assistant
+      description: Adds new lock entities. New locks start with guest codes off.
+      operationId: discoverLocks
       responses:
         '200':
-          description: Current settings
+          description: Locks added
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Settings'
+                type: array
+                items: { $ref: '#/components/schemas/Lock' }
+
+  /locks/status:
+    get:
+      tags: [locks]
+      summary: Live status of every lock
+      operationId: getLockStatuses
+      responses:
+        '200':
+          description: Status per lock
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/LockStatus' }
+
+  /locks/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [locks]
+      summary: Get a lock
+      operationId: getLock
+      responses:
+        '200':
+          description: The lock
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lock' }
+        '404': { $ref: '#/components/responses/NotFound' }
     put:
-      tags: [system]
-      summary: Update addon settings
-      operationId: updateSettings
+      tags: [locks]
+      summary: Rename a lock
+      description: Slots are managed through the slot map endpoints.
+      operationId: updateLock
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/SettingsUpdate'
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1 }
       responses:
         '200':
-          description: Settings updated
+          description: Renamed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lock' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [locks]
+      summary: Stop managing a lock
+      description: Codes already on the lock are not cleared.
+      operationId: deleteLock
+      responses:
+        '204': { description: Removed }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /locks/{id}/pins:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [locks]
+      summary: PINs assigned to a lock
+      operationId: getLockPins
+      responses:
+        '200':
+          description: Guest and static PINs with their slots
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Settings'
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string }
+                    type: { type: string, enum: [guest, static] }
+                    name: { type: string }
+                    pin_code: { type: string }
+                    status: { type: string }
+                    slot_number: { type: integer }
+
+  /locks/{id}/events:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [locks]
+      summary: Recent lock activity
+      operationId: getLockEvents
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        '200':
+          description: Newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/LockEvent' }
+
+  /locks/{id}/lock:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [locks]
+      summary: Lock (token scope lock)
+      operationId: lockLock
+      responses:
+        '202': { description: Sent }
+        '502':
+          description: The lock or Home Assistant refused
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /locks/{id}/unlock:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [locks]
+      summary: Unlock (token scope lock)
+      operationId: unlockLock
+      responses:
+        '202': { description: Sent }
+        '502':
+          description: The lock or Home Assistant refused
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /locks/{id}/refresh:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [locks]
+      summary: Ask the lock for its state (wakes it; token scope lock)
+      description: Pings the Z-Wave node and reads battery and bolt state.
+      operationId: refreshLock
+      responses:
+        '200':
+          description: Result and every lock's status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  result:
+                    type: object
+                    properties:
+                      responded: { type: boolean }
+                      errors: { type: array, items: { type: string } }
+                  status:
+                    type: array
+                    items: { $ref: '#/components/schemas/LockStatus' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /locks/{id}/guest-codes:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [locks, slots]
+      summary: Turn guest codes on or off for a lock (writes to locks)
+      description: Off clears guest codes from the lock; on gives current and upcoming guests a slot.
+      operationId: setLockGuestEnabled
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  removing: { type: integer, description: Guest codes being cleared }
+                  assigned: { type: integer, description: Guest slots assigned }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /locks/{id}/total-slots:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [locks, slots]
+      summary: Set total slots (only for locks that don't report it)
+      operationId: setLockTotalSlots
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [total_slots]
+              properties:
+                total_slots: { type: integer, minimum: 1 }
+      responses:
+        '204': { description: Saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /locks/{id}/pin-length:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [locks, slots]
+      summary: Change the lock's PIN length (erases every code on the lock)
+      description: "`confirm` must be the lock's name. Afterwards the add-on re-reads the slots and writes its PINs again."
+      operationId: changeLockPinLength
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [length, confirm]
+              properties:
+                length: { type: integer, minimum: 4, maximum: 8 }
+                confirm: { type: string }
+      responses:
+        '200':
+          description: Changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pin_length: { type: integer }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /locks/{id}/scan:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [slots]
+      summary: Read every slot from the lock (wakes it)
+      operationId: startLockScan
+      responses:
+        '202':
+          description: Started
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScanStatus' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    delete:
+      tags: [slots]
+      summary: Cancel a scan
+      operationId: cancelLockScan
+      responses:
+        '204': { description: Cancelled }
+
+  # ============== SLOT MAP ==============
+  /slot-map:
+    get:
+      tags: [slots]
+      summary: Every slot on every lock
+      operationId: getSlotMap
+      parameters:
+        - name: reveal
+          in: query
+          schema: { type: string, enum: ['1'] }
+          description: Include codes (masked for tokens below full)
+      responses:
+        '200':
+          description: The slot map
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SlotMap' }
+
+  /slot-map/progress:
+    get:
+      tags: [slots]
+      summary: Progress of building the slot map
+      operationId: slotMapProgress
+      responses:
+        '200':
+          description: Progress
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  active: { type: boolean }
+                  step: { type: integer }
+                  total: { type: integer }
+                  text: { type: string }
+
+  /slot-map/preview:
+    post:
+      tags: [slots]
+      summary: Preview decisions (imports, reserves, clears, moves)
+      operationId: previewSlotMap
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SlotMapRequest' }
+      responses:
+        '200':
+          description: The map before and after
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SlotMapPreview' }
+
+  /slot-map/apply:
+    post:
+      tags: [slots]
+      summary: Apply decisions (writes to locks)
+      description: "`409` with `error: stale` when the map changed since the preview (`fingerprint`), or `error: conflicts` when decisions are still needed."
+      operationId: applySlotMap
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SlotMapRequest' }
+      responses:
+        '200':
+          description: Applied
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  applied: { type: boolean }
+                  summary: { $ref: '#/components/schemas/SlotMapSummary' }
+        '409':
+          description: Stale or conflicting
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string, enum: [stale, conflicts] }
+                  message: { type: string }
+                  preview: { $ref: '#/components/schemas/SlotMapPreview' }
+
+  /slot-map/guest-range:
+    put:
+      tags: [slots]
+      summary: Set the shared guest slot range
+      operationId: setGuestRange
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [start, end]
+              properties:
+                start: { type: integer, minimum: 1 }
+                end: { type: integer, minimum: 1 }
+      responses:
+        '204': { description: Saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /slot-map/suggest-static:
+    get:
+      tags: [slots]
+      summary: Suggest a free slot outside the guest range per lock
+      operationId: suggestStaticSlots
+      parameters:
+        - name: locks
+          in: query
+          required: true
+          schema: { type: string }
+          description: Comma-separated lock IDs
+        - name: pin_id
+          in: query
+          schema: { type: string }
+          description: The static PIN being edited (its own slots count as free)
+      responses:
+        '200':
+          description: One suggestion per lock
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    lock_id: { type: string }
+                    slot: { type: integer, description: 0 when none is free }
+                    current: { type: boolean }
+                    note: { type: string }
+                    taken:
+                      type: object
+                      additionalProperties: { type: string }
+                      description: Slot number → why it's taken
+
+  /slot-map/clears/retry:
+    post:
+      tags: [slots]
+      summary: Retry a failed slot clear (writes to locks)
+      operationId: retrySlotClear
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SlotRef' }
+      responses:
+        '204': { description: Retrying }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /slot-map/clears/cancel:
+    post:
+      tags: [slots]
+      summary: Stop trying to clear a slot
+      operationId: cancelSlotClear
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SlotRef' }
+      responses:
+        '204': { description: Cancelled }
+
+  # ============== NOTIFICATIONS ==============
+  /notifications:
+    get:
+      tags: [notifications]
+      summary: Home Assistant notify services and the configured targets
+      operationId: getNotifications
+      responses:
+        '200':
+          description: Services and targets
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  services: { type: array, items: { type: string } }
+                  targets: { type: array, items: { $ref: '#/components/schemas/NotifyTarget' } }
+                  error: { type: string, description: Set when HA's services couldn't be listed }
+    put:
+      tags: [notifications]
+      summary: Save notification targets
+      operationId: saveNotifications
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                targets: { type: array, items: { $ref: '#/components/schemas/NotifyTarget' } }
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  targets: { type: array, items: { $ref: '#/components/schemas/NotifyTarget' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /notifications/test:
+    post:
+      tags: [notifications]
+      summary: Send a test notification
+      operationId: testNotification
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [service]
+              properties:
+                service: { type: string, example: mobile_app_phone }
+      responses:
+        '204': { description: Sent }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '502':
+          description: Home Assistant refused
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  # ============== TOKENS ==============
+  /tokens:
+    get:
+      tags: [tokens]
+      summary: List API tokens (sidebar only)
+      operationId: listTokens
+      responses:
+        '200':
+          description: Tokens, newest first (never their secrets)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ApiToken' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [tokens]
+      summary: Create an API token (sidebar only)
+      description: The secret is in this response only; the add-on keeps a SHA-256 hash.
+      operationId: createToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, scope]
+              properties:
+                name: { type: string, minLength: 1 }
+                scope: { $ref: '#/components/schemas/TokenScope' }
+                expires_in_days: { type: integer, minimum: 0, maximum: 3660, default: 0, description: 0 = never }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string, example: glm_… }
+                  info: { $ref: '#/components/schemas/ApiToken' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /tokens/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    delete:
+      tags: [tokens]
+      summary: Revoke an API token (sidebar only)
+      operationId: revokeToken
+      responses:
+        '204': { description: Revoked; it stops working immediately }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /whoami:
+    get:
+      tags: [tokens]
+      summary: How the caller is signed in
+      operationId: whoami
+      responses:
+        '200':
+          description: Sidebar or token
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ingress: { type: boolean }
+                  scope: { $ref: '#/components/schemas/TokenScope' }
+                  token_name: { type: string }
+
+  # ============== SYSTEM ==============
+  /health:
+    get:
+      tags: [system]
+      summary: Health check (no token needed)
+      operationId: healthCheck
+      security: [{}]
+      responses:
+        '200':
+          description: Healthy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+        '503':
+          description: Degraded (database or Home Assistant unreachable)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+
+  /status:
+    get:
+      tags: [system]
+      summary: Connections and counts
+      operationId: getStatus
+      responses:
+        '200':
+          description: Status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SystemStatus' }
+
+  /dashboard:
+    get:
+      tags: [system]
+      summary: Dashboard summary
+      description: Current and next stay, the next 5 stays, things needing attention, and the 10 newest lock events.
+      operationId: getDashboard
+      responses:
+        '200':
+          description: Dashboard
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Dashboard' }
+
+  /settings:
+    get:
+      tags: [system]
+      summary: Get settings
+      operationId: getSettings
+      responses:
+        '200':
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Settings' }
+    put:
+      tags: [system]
+      summary: Update settings
+      description: Check-in/checkout times reach existing bookings at their calendar's next sync.
+      operationId: updateSettings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Settings' }
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Settings' }
+
+  /ws:
+    get:
+      tags: [system]
+      summary: WebSocket for live updates
+      description: See websocket.md. Token callers may pass `?token=`.
+      operationId: websocket
+      parameters:
+        - name: token
+          in: query
+          schema: { type: string }
+      responses:
+        '101': { description: Switching protocols }
 
 components:
+  securitySchemes:
+    bearerToken:
+      type: http
+      scheme: bearer
+      description: API token from Settings → API tokens (starts with `glm_`)
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+
   parameters:
-    CalendarId:
+    Id:
       name: id
       in: path
       required: true
-      schema:
-        type: string
-        format: uuid
-    LockId:
-      name: id
-      in: path
-      required: true
-      schema:
-        type: string
-        format: uuid
-    GuestPinId:
-      name: id
-      in: path
-      required: true
-      schema:
-        type: string
-        format: uuid
-    StaticPinId:
-      name: id
-      in: path
-      required: true
-      schema:
-        type: string
-        format: uuid
+      schema: { type: string }
 
   responses:
     BadRequest:
       description: Invalid request
       content:
         application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
+          schema: { $ref: '#/components/schemas/Error' }
     NotFound:
-      description: Resource not found
+      description: Not found
       content:
         application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: Conflicts with existing data (e.g. the code is already used)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Not allowed for this caller (token scope, or sidebar-only)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
 
   schemas:
     Error:
       type: object
-      required: [error, message]
       properties:
-        error:
-          type: string
-          example: "not_found"
-        message:
-          type: string
-          example: "Calendar not found"
-        details:
-          type: object
-          additionalProperties: true
+        error: { type: string, example: validation_error }
+        message: { type: string }
+        details: {}
+
+    CodeMethod:
+      type: string
+      enum: [phone, dates, confirmation, random]
+      description: |
+        How a calendar makes guest codes:
+        * `phone`: check-in day + phone last 4, to the code length (6 digits: DD + last 4; 4 digits: last 4)
+        * `dates`: from the stay dates (6 digits: MM DD-in DD-out)
+        * `confirmation`: digits derived from the booking's confirmation code
+        * `random`
+        When a booking can't produce one (no phone, or the code is taken) it gets a random code and `code_note` says why.
 
     Calendar:
       type: object
       properties:
-        id:
-          type: string
-          format: uuid
-        name:
-          type: string
-        url:
-          type: string
-          format: uri
-        sync_interval_min:
-          type: integer
-        last_sync_at:
-          type: string
-          format: date-time
-          nullable: true
-        sync_status:
-          type: string
-          enum: [pending, syncing, success, error]
-        sync_error:
-          type: string
-          nullable: true
-        enabled:
-          type: boolean
-        lock_count:
-          type: integer
-        pin_count:
-          type: integer
-        created_at:
-          type: string
-          format: date-time
-        updated_at:
-          type: string
-          format: date-time
+        id: { type: string }
+        name: { type: string }
+        url: { type: string, format: uri, description: The iCal feed (a secret; masked for tokens below full) }
+        sync_interval_min: { type: integer }
+        last_sync_at: { type: string, format: date-time }
+        sync_status: { type: string, enum: [pending, syncing, success, error] }
+        sync_error: { type: string }
+        enabled: { type: boolean }
+        code_method: { $ref: '#/components/schemas/CodeMethod' }
 
     CalendarCreate:
       type: object
       required: [name, url]
       properties:
-        name:
-          type: string
-          minLength: 1
-          maxLength: 100
-        url:
-          type: string
-          format: uri
-        sync_interval_min:
-          type: integer
-          minimum: 5
-          default: 15
-        lock_ids:
-          type: array
-          items:
-            type: string
-            format: uuid
+        name: { type: string }
+        url: { type: string, format: uri }
+        sync_interval_min: { type: integer, minimum: 5, default: 15 }
+        enabled: { type: boolean }
+        code_method: { $ref: '#/components/schemas/CodeMethod' }
 
     CalendarUpdate:
       type: object
       properties:
-        name:
-          type: string
-          minLength: 1
-          maxLength: 100
-        sync_interval_min:
-          type: integer
-          minimum: 5
-        enabled:
-          type: boolean
+        name: { type: string }
+        url: { type: string, format: uri }
+        sync_interval_min: { type: integer, minimum: 5 }
+        enabled: { type: boolean }
 
-    Lock:
-      type: object
-      properties:
-        id:
-          type: string
-          format: uuid
-        entity_id:
-          type: string
-        name:
-          type: string
-        protocol:
-          type: string
-          enum: [zwave, zigbee, wifi, unknown]
-        total_slots:
-          type: integer
-        guest_slots:
-          type: integer
-        static_slots:
-          type: integer
-        available_slots:
-          type: integer
-        online:
-          type: boolean
-        battery_level:
-          type: integer
-          nullable: true
-        direct_integration:
-          type: string
-          enum: [zwave_js_ui, zigbee2mqtt]
-          nullable: true
-        last_seen_at:
-          type: string
-          format: date-time
-          nullable: true
-        created_at:
-          type: string
-          format: date-time
+    GuestStatus:
+      type: string
+      enum: [pending, active, expired]
+      description: "pending: before the stay; active: the code should be on the locks; expired: ended or cancelled"
 
-    LockSummary:
+    Guest:
       type: object
+      description: A booking and its code
       properties:
-        id:
+        id: { type: string }
+        calendar_id: { type: string }
+        calendar_name: { type: string }
+        event_summary: { type: string, description: What the calendar calls the booking (Airbnb sends "Reserved") }
+        pin_code: { type: string }
+        generation_method: { type: string, enum: [custom, phone_last4, description_random, date_based], deprecated: true }
+        code_method: { $ref: '#/components/schemas/CodeMethod' }
+        code_source:
           type: string
-          format: uuid
-        name:
-          type: string
-        online:
-          type: boolean
-
-    LockUpdate:
-      type: object
-      properties:
-        name:
-          type: string
-        guest_slots:
-          type: integer
-          minimum: 0
-        static_slots:
-          type: integer
-          minimum: 0
-
-    DiscoveredLock:
-      type: object
-      properties:
-        entity_id:
-          type: string
-        name:
-          type: string
-        protocol:
-          type: string
-        supports_pin:
-          type: boolean
-
-    GuestPin:
-      type: object
-      properties:
-        id:
-          type: string
-          format: uuid
-        calendar_id:
-          type: string
-          format: uuid
-        calendar_name:
-          type: string
-        event_summary:
-          type: string
-        pin_code:
-          type: string
-        generation_method:
-          type: string
-          enum: [custom, phone_last4, description_random, date_based]
-        valid_from:
-          type: string
-          format: date-time
-        valid_until:
-          type: string
-          format: date-time
-        status:
-          type: string
-          enum: [pending, active, expired, conflict]
-        regeneration_eligible:
-          type: boolean
+          enum: [phone, dates, confirmation, random, custom]
+          description: How this code was actually made (custom = set by hand)
+        code_note: { type: string, description: Why a random code was used instead of the calendar's method }
+        confirmation_code: { type: string }
+        reservation_url: { type: string, format: uri }
+        phone_last4: { type: string }
+        valid_from: { type: string, format: date-time, description: When the code starts working }
+        valid_until: { type: string, format: date-time, description: When the code stops working }
+        status: { $ref: '#/components/schemas/GuestStatus' }
+        cancelled: { type: boolean, description: The booking left its calendar before it ended }
+        checkin_date: { type: string, format: date }
+        checkout_date: { type: string, format: date }
+        early_checkin: { type: string, pattern: '^\d{2}:\d{2}$' }
+        late_checkout: { type: string, pattern: '^\d{2}:\d{2}$' }
+        default_checkin: { type: string, pattern: '^\d{2}:\d{2}$' }
+        default_checkout: { type: string, pattern: '^\d{2}:\d{2}$' }
         locks:
           type: array
+          description: Slots assigned (a day before check-in)
           items:
-            $ref: '#/components/schemas/PinLockStatus'
-        created_at:
-          type: string
-          format: date-time
+            type: object
+            properties:
+              lock_id: { type: string }
+              lock_name: { type: string }
+              slot_number: { type: integer }
+              sync_status: { type: string, enum: [pending, synced, failed, removed] }
+              on_lock: { type: boolean, description: The current code was confirmed on the lock }
+              error: { type: string }
+        limits:
+          type: object
+          description: Allowed range for early check-in / late checkout
+          properties:
+            earliest_checkin: { type: string, format: date-time }
+            latest_checkout: { type: string, format: date-time }
+            prev_guest: { type: string }
+            next_guest: { type: string }
 
-    GuestPinSummary:
+    GuestPinBasic:
       type: object
       properties:
-        id:
-          type: string
-          format: uuid
-        event_summary:
-          type: string
-        pin_code:
-          type: string
-        status:
-          type: string
-        valid_until:
-          type: string
-          format: date-time
-
-    PinLockStatus:
-      type: object
-      properties:
-        lock_id:
-          type: string
-          format: uuid
-        lock_name:
-          type: string
-        slot_number:
-          type: integer
-        sync_status:
-          type: string
-          enum: [pending, synced, failed, removed]
+        id: { type: string }
+        calendar_id: { type: string }
+        event_uid: { type: string }
+        event_summary: { type: string }
+        pin_code: { type: string }
+        generation_method: { type: string }
+        custom_pin: { type: string }
+        valid_from: { type: string, format: date-time }
+        valid_until: { type: string, format: date-time }
+        status: { $ref: '#/components/schemas/GuestStatus' }
+        regeneration_eligible: { type: boolean }
 
     StaticPin:
       type: object
       properties:
-        id:
-          type: string
-          format: uuid
-        name:
-          type: string
-        pin_code:
-          type: string
-        enabled:
-          type: boolean
-        always_active:
-          type: boolean
+        id: { type: string }
+        name: { type: string }
+        pin_code: { type: string }
+        enabled: { type: boolean }
+        always_active: { type: boolean }
+        slot_number: { type: integer, description: The slot on its first lock }
+        deleting: { type: boolean, description: Being cleared from its locks before removal }
+        active_now: { type: boolean, description: The schedule has it on the locks now (scheduled PINs are cleared outside their windows) }
         schedules:
           type: array
-          items:
-            $ref: '#/components/schemas/Schedule'
+          items: { $ref: '#/components/schemas/Schedule' }
+        lock_ids: { type: array, items: { type: string } }
         locks:
           type: array
           items:
-            $ref: '#/components/schemas/PinLockStatus'
-        created_at:
-          type: string
-          format: date-time
+            type: object
+            properties:
+              lock_id: { type: string }
+              lock_name: { type: string }
+              slot_number: { type: integer }
+              sync_status: { type: string, enum: [pending, synced, failed] }
+              last_synced_at: { type: string, format: date-time }
+              last_error: { type: string }
+              removing: { type: boolean }
+              mismatch: { type: string, description: Set by Check locks; the lock is left alone until re-written }
+              phase: { type: string }
+              phase_op: { type: string }
+              phase_since: { type: string, format: date-time }
 
-    StaticPinSummary:
+    StaticPinInput:
       type: object
+      required: [name, pin_code]
       properties:
-        id:
-          type: string
-          format: uuid
-        name:
-          type: string
-        enabled:
-          type: boolean
-        currently_active:
-          type: boolean
-
-    StaticPinCreate:
-      type: object
-      required: [name, pin_code, lock_ids]
-      properties:
-        name:
-          type: string
-          minLength: 1
-          maxLength: 100
-        pin_code:
-          type: string
-          pattern: '^\d{4,8}$'
-        always_active:
-          type: boolean
-          default: false
+        name: { type: string }
+        pin_code: { type: string, pattern: '^\d{4,8}$', description: Must match each chosen lock's PIN length }
+        enabled: { type: boolean }
+        always_active: { type: boolean }
         schedules:
           type: array
-          items:
-            $ref: '#/components/schemas/ScheduleInput'
+          items: { $ref: '#/components/schemas/Schedule' }
         lock_ids:
           type: array
-          items:
-            type: string
-            format: uuid
-          minItems: 1
-
-    StaticPinUpdate:
-      type: object
-      properties:
-        name:
-          type: string
-          minLength: 1
-          maxLength: 100
-        pin_code:
-          type: string
-          pattern: '^\d{4,8}$'
-        enabled:
-          type: boolean
-        always_active:
-          type: boolean
-        schedules:
+          items: { type: string }
+          description: Locks to put it on (each at slot_number), unless locks is given
+        slot_number: { type: integer, description: Default slot (outside the guest range) }
+        locks:
           type: array
+          description: Slot per lock; overrides lock_ids/slot_number
           items:
-            $ref: '#/components/schemas/ScheduleInput'
-        lock_ids:
-          type: array
-          items:
-            type: string
-            format: uuid
+            type: object
+            properties:
+              lock_id: { type: string }
+              slot_number: { type: integer }
 
     Schedule:
       type: object
-      properties:
-        id:
-          type: string
-          format: uuid
-        day_of_week:
-          type: integer
-          minimum: 0
-          maximum: 6
-        day_name:
-          type: string
-        start_time:
-          type: string
-          pattern: '^\d{2}:\d{2}$'
-        end_time:
-          type: string
-          pattern: '^\d{2}:\d{2}$'
-
-    ScheduleInput:
-      type: object
       required: [day_of_week, start_time, end_time]
       properties:
-        day_of_week:
-          type: integer
-          minimum: 0
-          maximum: 6
-        start_time:
+        id: { type: string }
+        day_of_week: { type: integer, minimum: 0, maximum: 6, description: 0 = Sunday }
+        start_time: { type: string, pattern: '^\d{2}:\d{2}$' }
+        end_time: { type: string, pattern: '^\d{2}:\d{2}$', description: At or before start_time means the next day }
+
+    VerifyResult:
+      type: object
+      properties:
+        lock_id: { type: string }
+        lock_name: { type: string }
+        slot_number: { type: integer }
+        result:
           type: string
-          pattern: '^\d{2}:\d{2}$'
-        end_time:
-          type: string
-          pattern: '^\d{2}:\d{2}$'
+          enum: [ok, empty_ok, hidden, missing, different, should_be_empty, not_written, unreadable]
+          description: "empty_ok: correctly empty outside the schedule; hidden: the lock confirms a code but won't show it"
+        detail: { type: string }
+        mismatch: { type: boolean }
+
+    Lock:
+      type: object
+      properties:
+        id: { type: string }
+        entity_id: { type: string }
+        name: { type: string }
+        protocol: { type: string, enum: [zwave, zigbee, wifi, unknown] }
+        state: { type: string }
+        online: { type: boolean }
+        battery_level: { type: integer }
+        last_seen_at: { type: string, format: date-time }
+        direct_integration: { type: string, enum: [zwave_js_ui, zigbee2mqtt] }
+        total_slots: { type: integer }
+        total_slots_source: { type: string, enum: [lock, user] }
+        guest_enabled: { type: boolean, description: Gets calendar guest codes }
+        guest_range_start: { type: integer, description: This lock's part of the shared guest range (0 when none fits) }
+        guest_range_end: { type: integer }
+        guest_pins_in_use: { type: integer }
+        static_pins_in_use: { type: integer }
+        reserved_slots: { type: integer }
+        guest_slots: { type: integer, deprecated: true }
+        static_slots: { type: integer, deprecated: true }
+        pin_length: { type: integer, description: Code length the lock accepts }
+        pin_length_source: { type: string, enum: [config, codes] }
+        guest_pin_length: { type: integer }
+        guest_eligible: { type: boolean }
+        static_eligible: { type: boolean }
+        eligibility_note: { type: string }
+
+    LockEvent:
+      type: object
+      properties:
+        at: { type: string, format: date-time }
+        kind: { type: string, enum: [access, alarm, power, command] }
+        label: { type: string, example: Keypad unlock operation }
+        slot: { type: integer }
+        pin_name: { type: string, description: The static PIN or guest in that slot }
+
+    LockStatus:
+      type: object
+      properties:
+        lock_id: { type: string }
+        state: { type: string, enum: [locked, unlocked, locking, unlocking, jammed, open, unavailable, unknown] }
+        online: { type: boolean }
+        battery_level: { type: integer }
+        battery_low: { type: boolean }
+        alerts: { type: array, items: { type: string } }
+        last_activity: { $ref: '#/components/schemas/LockEvent' }
+        live: { type: boolean, description: Battery/alerts come from a live Z-Wave JS connection }
+        node_id: { type: integer }
+        node_status: { type: string, enum: [alive, dead, asleep, awake, unknown] }
+        node_ready: { type: boolean }
+        interviewing: { type: boolean }
+        bolt_status: { type: string }
+        state_note: { type: string }
+
+    ScanStatus:
+      type: object
+      properties:
+        running: { type: boolean }
+        done: { type: integer }
+        total: { type: integer }
+        unanswered: { type: integer }
+        error: { type: string }
+        finished_at: { type: string, format: date-time }
+
+    SlotRef:
+      type: object
+      required: [lock_id, slot]
+      properties:
+        lock_id: { type: string }
+        slot: { type: integer }
+        note: { type: string }
+
+    SlotMap:
+      type: object
+      properties:
+        fingerprint: { type: string }
+        guest_range:
+          type: object
+          properties:
+            start: { type: integer }
+            end: { type: integer }
+            default: { type: boolean }
+        locks:
+          type: array
+          items:
+            type: object
+            properties:
+              lock_id: { type: string }
+              name: { type: string }
+              entity_id: { type: string }
+              protocol: { type: string }
+              total_slots: { type: integer }
+              total_slots_source: { type: string }
+              guest_enabled: { type: boolean }
+              guest_slot_start: { type: integer }
+              guest_slot_end: { type: integer }
+              readable: { type: boolean }
+              read_error: { type: string }
+              known_slots: { type: integer }
+              hides_codes: { type: boolean }
+              pin_length: { type: integer }
+              pin_length_source: { type: string }
+              has_pin_length_param: { type: boolean }
+              guest_eligible: { type: boolean }
+              static_eligible: { type: boolean }
+              eligibility_note: { type: string }
+              guest_pin_length: { type: integer }
+              scan: { $ref: '#/components/schemas/ScanStatus' }
+              guest_range_issues: { type: integer }
+              unknown_slots: { type: integer }
+              cells:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    slot: { type: integer }
+                    kind: { type: string }
+                    lock_state: { type: string }
+                    code: { type: string, description: Only with reveal }
+                    in_guest_range: { type: boolean }
+                    owner:
+                      type: object
+                      properties:
+                        type: { type: string, enum: [static, guest, reserved, import] }
+                        id: { type: string }
+                        name: { type: string }
+                        sync_status: { type: string }
+                        last_error: { type: string }
+                        note: { type: string }
+                        valid_from: { type: string, format: date-time }
+                        valid_until: { type: string, format: date-time }
+                    next:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        valid_from: { type: string, format: date-time }
+                    badge: { type: string, example: scheduled · off now }
+                    conflict: { type: string }
+                    warning: { type: string }
+                    write: { type: boolean }
+
+    SlotMapRequest:
+      type: object
+      properties:
+        fingerprint: { type: string, description: From the map the decisions were made on }
+        reveal: { type: boolean }
+        decisions:
+          type: object
+          properties:
+            imports:
+              type: array
+              items:
+                type: object
+                properties:
+                  name: { type: string }
+                  source: { $ref: '#/components/schemas/SlotRef' }
+                  code: { type: string }
+                  targets: { type: array, items: { $ref: '#/components/schemas/SlotRef' } }
+            reserves: { type: array, items: { $ref: '#/components/schemas/SlotRef' } }
+            unreserves: { type: array, items: { $ref: '#/components/schemas/SlotRef' } }
+            clears: { type: array, items: { $ref: '#/components/schemas/SlotRef' } }
+            moves:
+              type: array
+              items:
+                type: object
+                properties:
+                  static_pin_id: { type: string }
+                  lock_id: { type: string }
+                  slot: { type: integer }
+            allow_overwrite:
+              type: array
+              items:
+                type: object
+                properties:
+                  static_pin_id: { type: string }
+                  lock_id: { type: string }
+
+    SlotMapSummary:
+      type: object
+      properties:
+        static_pins_created: { type: integer }
+        slots_reserved: { type: integer }
+        slots_unreserved: { type: integer }
+        slots_cleared: { type: integer }
+        lock_writes: { type: integer }
+        conflicts: { type: integer }
+        unknown_slots: { type: integer }
+        guest_range_issues: { type: integer }
+
+    SlotMapPreview:
+      type: object
+      properties:
+        now: { $ref: '#/components/schemas/SlotMap' }
+        after: { $ref: '#/components/schemas/SlotMap' }
+        summary: { $ref: '#/components/schemas/SlotMapSummary' }
+        conflicts:
+          type: array
+          items:
+            type: object
+            properties:
+              lock_id: { type: string }
+              slot: { type: integer }
+              name: { type: string }
+              reason: { type: string }
+              static_pin_id: { type: string }
+              can_move: { type: boolean }
+              can_overwrite: { type: boolean }
+        errors: { type: array, items: { type: string } }
+        fingerprint: { type: string }
+
+    NotifyTarget:
+      type: object
+      properties:
+        service: { type: string, description: A Home Assistant notify service, e.g. mobile_app_phone }
+        events:
+          type: array
+          items: { type: string, enum: [guest, static, failure] }
+
+    TokenScope:
+      type: string
+      enum: [read, lock, full]
+
+    ApiToken:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        scope: { $ref: '#/components/schemas/TokenScope' }
+        prefix: { type: string, description: First characters, to tell tokens apart }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+        last_used_ip: { type: string }
+        expired: { type: boolean }
+
+    Health:
+      type: object
+      properties:
+        status: { type: string, enum: [healthy, degraded] }
+        ha_connected: { type: boolean }
+        db_connected: { type: boolean }
 
     SystemStatus:
       type: object
       properties:
-        ha_connected:
-          type: boolean
-        ha_version:
-          type: string
-        zwave_js_ui_available:
-          type: boolean
-        zigbee2mqtt_available:
-          type: boolean
-        calendars_count:
-          type: integer
-        locks_count:
-          type: integer
-        active_guest_pins:
-          type: integer
-        active_static_pins:
-          type: integer
-        next_sync_at:
-          type: string
-          format: date-time
-          nullable: true
-        pending_operations:
-          type: integer
+        ha_connected: { type: boolean }
+        ha_version: { type: string }
+        zwave_js_ui_available: { type: boolean }
+        zigbee2mqtt_available: { type: boolean }
+        calendars_count: { type: integer }
+        locks_count: { type: integer }
+        active_guest_pins: { type: integer }
+        active_static_pins: { type: integer }
+        next_sync_at: { type: string, format: date-time }
+        pending_operations: { type: integer }
+
+    DashStay:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        calendar_name: { type: string }
+        confirmation_code: { type: string }
+        reservation_url: { type: string, format: uri }
+        pin_code: { type: string }
+        code_source: { type: string }
+        valid_from: { type: string, format: date-time }
+        valid_until: { type: string, format: date-time }
+        checkin_date: { type: string, format: date }
+        checkout_date: { type: string, format: date }
+        early_checkin: { type: string }
+        late_checkout: { type: string }
+        locks_assigned: { type: integer, description: Locks with a slot for this stay }
+        locks_on: { type: integer, description: Locks the code is confirmed on }
+        guest_locks: { type: integer, description: Locks that take guest codes }
+
+    Dashboard:
+      type: object
+      properties:
+        current: { $ref: '#/components/schemas/DashStay' }
+        next: { $ref: '#/components/schemas/DashStay' }
+        upcoming: { type: array, items: { $ref: '#/components/schemas/DashStay' } }
+        attention:
+          type: array
+          items:
+            type: object
+            properties:
+              severity: { type: string, enum: [danger, warning] }
+              title: { type: string }
+              detail: { type: string }
+              page: { type: string, enum: [calendars, guests, static-pins, locks, slot-map], description: Where it's fixed }
+        events:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/LockEvent'
+              - type: object
+                properties:
+                  lock_id: { type: string }
+                  lock_name: { type: string }
+        calendars: { type: integer }
 
     Settings:
       type: object
+      description: All values are strings.
       properties:
-        default_sync_interval_min:
-          type: integer
-        min_pin_length:
-          type: integer
-        max_pin_length:
-          type: integer
-        checkin_time:
-          type: string
-          pattern: '^\d{2}:\d{2}$'
-        checkout_time:
-          type: string
-          pattern: '^\d{2}:\d{2}$'
-        timezone:
-          type: string
-        battery_efficient_mode:
-          type: boolean
-        batch_window_seconds:
-          type: integer
-
-    SettingsUpdate:
-      type: object
-      properties:
-        default_sync_interval_min:
-          type: integer
-          minimum: 5
-        min_pin_length:
-          type: integer
-          minimum: 4
-          maximum: 8
-        max_pin_length:
-          type: integer
-          minimum: 4
-          maximum: 8
-        checkin_time:
-          type: string
-          pattern: '^\d{2}:\d{2}$'
-        checkout_time:
-          type: string
-          pattern: '^\d{2}:\d{2}$'
-        battery_efficient_mode:
-          type: boolean
-        batch_window_seconds:
-          type: integer
-          minimum: 10
-          maximum: 120
-
-
-
+        default_sync_interval_min: { type: string, example: '15' }
+        min_pin_length: { type: string, example: '4', description: Only used while no lock reports a PIN length }
+        max_pin_length: { type: string, example: '6' }
+        checkin_time: { type: string, example: '15:00' }
+        checkout_time: { type: string, example: '11:00' }
+        battery_efficient_mode: { type: string, example: 'true' }
+        batch_window_seconds: { type: string, example: '30' }
+        zwave_js_ui_ws_url: { type: string, example: 'ws://localhost:3000' }

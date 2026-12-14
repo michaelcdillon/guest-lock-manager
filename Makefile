@@ -35,8 +35,9 @@ docker-run:
 api-health:
 	curl -s $(APP_URL)/api/health | jq .
 
+# Needs an API token unless run through ingress: make api-status GLM_TOKEN=glm_...
 api-status:
-	curl -s $(APP_URL)/api/status | jq .
+	curl -s $(if $(GLM_TOKEN),-H "Authorization: Bearer $(GLM_TOKEN)") $(APP_URL)/api/status | jq .
 
 
 # --- Home Assistant dev loop (see scripts/ha-dev.sh) ---

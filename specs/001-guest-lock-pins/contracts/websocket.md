@@ -4,6 +4,24 @@
 **Date**: 2025-12-07  
 **Endpoint**: `ws://[host]/api/ws`
 
+## Implementation status
+
+What the add-on does today (the rest of this document is the original design):
+
+- **Authentication**: through the Home Assistant sidebar none is needed. Other
+  clients pass an API token as `?token=<token>` (browsers can't set headers on
+  WebSockets) or an `Authorization: Bearer` header. Read scope is enough; events
+  carry no PIN codes.
+- **Events sent**: `pin.status_changed` (guest and static PINs),
+  `calendar.sync_completed`, `calendar.sync_error`, `notification`.
+- **Not sent**: `lock.status_changed`, `pin.sync_status_changed`,
+  `pin.conflict_detected`, `system.status_changed`. The UI polls
+  `GET /api/locks/status` (every 5 s) and `GET /api/dashboard` instead.
+- **Client commands** (`subscribe`, `unsubscribe`, `ping`) are accepted and
+  ignored: every client gets every event.
+- **Heartbeat**: the server sends a ping frame periodically and closes the
+  connection after 60 s without a pong.
+
 ## Overview
 
 The WebSocket API provides real-time updates for lock status, PIN changes, and 

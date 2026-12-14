@@ -3,6 +3,10 @@
 **Branch**: `001-guest-lock-pins` | **Date**: 2025-12-07 | **Spec**: [spec.md](./spec.md)  
 **Input**: Feature specification from `/specs/001-guest-lock-pins/spec.md`
 
+> **Status (2026-12)**: the original plan. What was built differs in places
+> (code methods per calendar, shared guest locks, stays with early/late times,
+> API tokens); see spec.md, "Changes from the original draft", and README.md.
+
 ## Summary
 
 A Home Assistant addon that automates door lock PIN management for short-term rental 

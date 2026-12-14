@@ -1,5 +1,7 @@
 # Tasks: Guest Lock PIN Manager
 
+> **Status (2026-12)**: this is the original task plan. Boxes are ticked where the work exists (sometimes in a different file or form, noted in italics); `[~]` marks tasks superseded by the shared guest-lock design. See spec.md, "Changes from the original draft".
+
 **Input**: Design documents from `/specs/001-guest-lock-pins/`  
 **Prerequisites**: plan.md ✓, spec.md ✓, research.md ✓, data-model.md ✓, contracts/ ✓
 
@@ -109,13 +111,13 @@
 - [x] T040 [US1] Create iCal parser in backend/internal/calendar/ical.go
 - [x] T041 [US1] Create PIN extractor with 4 generation methods in backend/internal/calendar/extractor.go
 - [x] T042 [US1] Create calendar sync service in backend/internal/calendar/sync.go
-- [ ] T043 [US1] Create sync scheduler with robfig/cron in backend/internal/calendar/scheduler.go
+- [x] T043 [US1] Create sync scheduler with robfig/cron in backend/internal/calendar/scheduler.go
 
 ### Backend - PIN Management
 
 - [x] T044 [US1] Create PIN generator (date-based, phone-last4, description-random, custom) in backend/internal/pin/generator.go
 - [x] T045 [US1] Create PIN conflict detector in backend/internal/pin/conflict.go
-- [ ] T046 [US1] Create PIN activation/deactivation scheduler in backend/internal/pin/scheduler.go
+- [x] T046 [US1] Create PIN activation/deactivation scheduler in backend/internal/pin/scheduler.go *(guest PIN reconciler)*
 
 ### Backend - Lock Operations
 
@@ -153,16 +155,16 @@
 
 ### Backend - Models & Repository
 
-- [ ] T059 [P] [US2] Create StaticPIN model in backend/internal/storage/models/static_pin.go
-- [ ] T060 [P] [US2] Create StaticPINSchedule model in backend/internal/storage/models/static_pin_schedule.go
-- [ ] T061 [P] [US2] Create StaticPINLock junction model in backend/internal/storage/models/static_pin_lock.go
-- [ ] T062 [US2] Create static PIN repository in backend/internal/storage/static_pin_repository.go
+- [x] T059 [P] [US2] Create StaticPIN model in backend/internal/storage/models/static_pin.go
+- [x] T060 [P] [US2] Create StaticPINSchedule model in backend/internal/storage/models/static_pin_schedule.go *(in models/static_pin.go)*
+- [x] T061 [P] [US2] Create StaticPINLock junction model in backend/internal/storage/models/static_pin_lock.go *(in models/static_pin.go)*
+- [x] T062 [US2] Create static PIN repository in backend/internal/storage/static_pin_repository.go
 
 ### Backend - Schedule Management
 
-- [ ] T063 [US2] Create schedule evaluator (is PIN active now?) in backend/internal/pin/schedule.go
-- [ ] T064 [US2] Create static PIN activation scheduler in backend/internal/pin/static_scheduler.go
-- [ ] T065 [US2] Integrate static PIN sync with lock manager in backend/internal/lock/manager.go
+- [x] T063 [US2] Create schedule evaluator (is PIN active now?) in backend/internal/pin/schedule.go
+- [x] T064 [US2] Create static PIN activation scheduler in backend/internal/pin/static_scheduler.go
+- [x] T065 [US2] Integrate static PIN sync with lock manager in backend/internal/lock/manager.go
 
 ### Backend - API Handlers
 
@@ -172,9 +174,9 @@
 
 ### Frontend - Static PIN UI
 
-- [ ] T068 [P] [US2] Create static PIN list component in frontend/src/components/static-pin-list.ts
-- [ ] T069 [US2] Create static PIN form with schedule builder in frontend/src/components/static-pin-form.ts
-- [ ] T070 [US2] Create day/time picker component in frontend/src/components/schedule-picker.ts
+- [x] T068 [P] [US2] Create static PIN list component in frontend/src/components/static-pin-list.ts
+- [x] T069 [US2] Create static PIN form with schedule builder in frontend/src/components/static-pin-form.ts *(form is in static-pin-list.ts)*
+- [x] T070 [US2] Create day/time picker component in frontend/src/components/schedule-picker.ts *(in the static PIN form)*
 
 **Checkpoint**: At this point, User Stories 1 AND 2 should both work independently
 
@@ -188,26 +190,26 @@
 
 ### Backend - Lock Discovery Enhancement
 
-- [ ] T071 [US3] Enhance lock discovery with protocol detection in backend/internal/lock/discovery.go
-- [ ] T072 [US3] Create lock slot capacity detection in backend/internal/lock/capacity.go
-- [ ] T073 [US3] Create lock online status monitor via HA WebSocket in backend/internal/lock/monitor.go
+- [x] T071 [US3] Enhance lock discovery with protocol detection in backend/internal/lock/discovery.go
+- [x] T072 [US3] Create lock slot capacity detection in backend/internal/lock/capacity.go *(read from Z-Wave JS)*
+- [x] T073 [US3] Create lock online status monitor via HA WebSocket in backend/internal/lock/monitor.go *(via Z-Wave JS events)*
 
 ### Backend - API Handlers
 
-- [ ] T074 [P] [US3] Create lock CRUD handlers in backend/internal/api/handlers/locks.go
-- [ ] T075 [P] [US3] Create lock discovery trigger handler in backend/internal/api/handlers/locks.go
-- [ ] T076 [US3] Create lock PIN listing handler in backend/internal/api/handlers/locks.go
+- [x] T074 [P] [US3] Create lock CRUD handlers in backend/internal/api/handlers/locks.go
+- [x] T075 [P] [US3] Create lock discovery trigger handler in backend/internal/api/handlers/locks.go
+- [x] T076 [US3] Create lock PIN listing handler in backend/internal/api/handlers/locks.go
 
 ### Backend - WebSocket Events
 
-- [ ] T077 [US3] Add lock.status_changed event broadcast in backend/internal/websocket/events.go
+- [ ] T077 [US3] Add lock.status_changed event broadcast in backend/internal/websocket/events.go *(UI polls /api/locks/status instead)*
 
 ### Frontend - Lock Management UI
 
-- [ ] T078 [P] [US3] Create lock list component in frontend/src/components/lock-list.ts
-- [ ] T079 [US3] Create lock configuration form in frontend/src/components/lock-form.ts
-- [ ] T080 [US3] Create lock status indicator component in frontend/src/components/lock-status.ts
-- [ ] T081 [US3] Add lock selection to calendar form in frontend/src/components/calendar-form.ts
+- [x] T078 [P] [US3] Create lock list component in frontend/src/components/lock-list.ts
+- [x] T079 [US3] Create lock configuration form in frontend/src/components/lock-form.ts *(rename only; slots on Lock PIN Management)*
+- [x] T080 [US3] Create lock status indicator component in frontend/src/components/lock-status.ts
+- [~] T081 [US3] Add lock selection to calendar form in frontend/src/components/calendar-form.ts *(superseded: guest codes go on every lock with guest codes on)*
 
 **Checkpoint**: At this point, User Stories 1, 2 AND 3 should all work independently
 
@@ -221,15 +223,15 @@
 
 ### Backend - Multi-Calendar Routing
 
-- [ ] T082 [US4] Enhance calendar-lock mapping with M:N support in backend/internal/storage/calendar_repository.go
-- [ ] T083 [US4] Create PIN deduplication logic (same guest on multiple platforms) in backend/internal/pin/deduplication.go
-- [ ] T084 [US4] Add calendar lock assignment API in backend/internal/api/handlers/calendars.go
+- [~] T082 [US4] Enhance calendar-lock mapping with M:N support in backend/internal/storage/calendar_repository.go *(superseded: calendars share the guest locks)*
+- [~] T083 [US4] Create PIN deduplication logic (same guest on multiple platforms) in backend/internal/pin/deduplication.go *(superseded: not implemented)*
+- [~] T084 [US4] Add calendar lock assignment API in backend/internal/api/handlers/calendars.go *(superseded: endpoint kept, deprecated)*
 
 ### Frontend - Multi-Calendar UI
 
-- [ ] T085 [US4] Enhance calendar list with lock assignment display in frontend/src/components/calendar-list.ts
-- [ ] T086 [US4] Create lock assignment picker in calendar form in frontend/src/components/calendar-form.ts
-- [ ] T087 [US4] Create multi-calendar dashboard view in frontend/src/components/dashboard.ts
+- [~] T085 [US4] Enhance calendar list with lock assignment display in frontend/src/components/calendar-list.ts *(superseded: calendars share the guest locks)*
+- [~] T086 [US4] Create lock assignment picker in calendar form in frontend/src/components/calendar-form.ts *(superseded: calendars share the guest locks)*
+- [x] T087 [US4] Create multi-calendar dashboard view in frontend/src/components/dashboard.ts *(dashboard with current/next guest, attention, activity)*
 
 **Checkpoint**: At this point, User Stories 1-4 should all work independently
 
@@ -243,31 +245,31 @@
 
 ### Backend - Z-Wave JS UI Integration
 
-- [ ] T088 [P] [US5] Create Z-Wave JS UI WebSocket client in backend/internal/lock/zwave.go
-- [ ] T089 [US5] Create Z-Wave JS UI detection via HA addons API in backend/internal/lock/detection.go
-- [ ] T090 [US5] Implement PIN batching for Z-Wave in backend/internal/lock/zwave.go
+- [x] T088 [P] [US5] Create Z-Wave JS UI WebSocket client in backend/internal/lock/zwave.go *(zwave_js_ui.go)*
+- [x] T089 [US5] Create Z-Wave JS UI detection via HA addons API in backend/internal/lock/detection.go *(integration.go)*
+- [x] T090 [US5] Implement PIN batching for Z-Wave in backend/internal/lock/zwave.go *(batched in lock/manager.go)*
 
 ### Backend - Zigbee2MQTT Integration
 
-- [ ] T091 [P] [US5] Create MQTT client for Zigbee2MQTT in backend/internal/lock/zigbee.go
-- [ ] T092 [US5] Create Zigbee2MQTT detection in backend/internal/lock/detection.go
-- [ ] T093 [US5] Implement PIN batching for Zigbee in backend/internal/lock/zigbee.go
+- [ ] T091 [P] [US5] Create MQTT client for Zigbee2MQTT in backend/internal/lock/zigbee.go *(Zigbee codes go through Home Assistant)*
+- [x] T092 [US5] Create Zigbee2MQTT detection in backend/internal/lock/detection.go *(integration.go (detection only))*
+- [ ] T093 [US5] Implement PIN batching for Zigbee in backend/internal/lock/zigbee.go *(Zigbee codes go through Home Assistant)*
 
 ### Backend - Batching & Efficiency
 
-- [ ] T094 [US5] Create PIN operation batcher in backend/internal/lock/batcher.go
-- [ ] T095 [US5] Create battery impact estimator in backend/internal/lock/battery.go
-- [ ] T096 [US5] Integrate direct protocols with lock manager fallback in backend/internal/lock/manager.go
+- [x] T094 [US5] Create PIN operation batcher in backend/internal/lock/batcher.go *(in lock/manager.go)*
+- [ ] T095 [US5] Create battery impact estimator in backend/internal/lock/battery.go *(not implemented)*
+- [x] T096 [US5] Integrate direct protocols with lock manager fallback in backend/internal/lock/manager.go
 
 ### Backend - Status API
 
-- [ ] T097 [US5] Create system status handler with integration detection in backend/internal/api/handlers/status.go
-- [ ] T098 [US5] Create settings handler (battery mode, PIN length 4-8, check-in/out times) in backend/internal/api/handlers/settings.go
+- [x] T097 [US5] Create system status handler with integration detection in backend/internal/api/handlers/status.go *(handlers/health.go)*
+- [x] T098 [US5] Create settings handler (battery mode, PIN length 4-8, check-in/out times) in backend/internal/api/handlers/settings.go
 
 ### Frontend - System Status UI
 
-- [ ] T099 [US5] Create system status display in frontend/src/components/system-status.ts
-- [ ] T100 [US5] Create settings page with battery mode toggle in frontend/src/components/settings.ts
+- [x] T099 [US5] Create system status display in frontend/src/components/system-status.ts *(dashboard header badges)*
+- [x] T100 [US5] Create settings page with battery mode toggle in frontend/src/components/settings.ts
 
 **Checkpoint**: All user stories should now be independently functional
 
@@ -277,8 +279,8 @@
 
 **Purpose**: Improvements that affect multiple user stories
 
-- [ ] T101 [P] Create notification system for errors and alerts in backend/internal/websocket/notifications.go
-- [ ] T102 [P] Add notification display component in frontend/src/components/notifications.ts
+- [x] T101 [P] Create notification system for errors and alerts in backend/internal/websocket/notifications.go *(Home Assistant notifications (internal/notify))*
+- [x] T102 [P] Add notification display component in frontend/src/components/notifications.ts
 - [ ] T103 [P] Create ADR documentation in docs/adr/001-architecture.md
 - [ ] T104 Code cleanup and refactoring pass across backend/
 - [ ] T105 [P] Add GoDoc comments to all public functions in backend/

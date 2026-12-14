@@ -2,8 +2,35 @@
 
 **Feature Branch**: `001-guest-lock-pins`  
 **Created**: 2025-12-07  
-**Status**: Draft  
+**Status**: Implemented (updated 2026-12 to match the code; see "Changes from the original draft")  
 **Input**: User description: "Home Assistant addon for managing IOT lock PINs via short-term rental calendars with static PIN scheduling and battery-efficient lock communication"
+
+## Changes from the original draft
+
+The add-on now behaves as follows where it differs from the first draft below
+(requirements have been edited to match):
+
+- **Guest codes per calendar**: each calendar chooses how its guests' codes are
+  made: check-in day + phone last 4 (default), stay dates, derived from the
+  confirmation code, or random. When a booking can't produce one (no phone, or
+  the code is already used), it gets a random code and the reason is shown. The
+  old priority chain (custom → phone → description → dates) is gone.
+- **One shared set of guest locks**: calendars are not routed to particular
+  locks. Every lock with guest codes turned on gets every guest's code, in a slot
+  from one shared guest range (User Story 4's per-calendar routing is not
+  implemented).
+- **Codes are unique**: a new guest code never matches another current guest's
+  or a static PIN, so collisions are prevented rather than reported.
+- **Stays**: each booking has a window (default check-in/checkout times from
+  Settings), optional per-booking early check-in / late checkout that can't
+  overlap the neighbouring stays, and is cancelled (code removed) when it leaves
+  its calendar. Blocked dates are ignored.
+- **Added since the draft**: Guests page, dashboard, live lock status and
+  lock/unlock, Check locks for static PINs, scheduled static PINs cleared outside
+  their windows, Home Assistant notifications, API tokens for non-sidebar access.
+- **Not implemented**: estimated battery impact (FR-021), direct Zigbee2MQTT
+  writes (Zigbee locks are written through Home Assistant), configurable phone
+  patterns (FR-003 reads Airbnb's format).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -13,9 +40,10 @@ A short-term rental host wants to automatically provision door lock PINs for gue
 based on their rental calendar, without manually programming codes for each booking.
 
 The host subscribes their Airbnb/VRBO calendar to the addon. When a new booking 
-appears, the system automatically extracts the guest's phone number from the event 
-details and programs the last 4 digits as a temporary PIN on the designated lock(s). 
-The PIN activates at check-in time and deactivates at checkout.
+appears, the system makes the guest's code by the calendar's method (by default
+the check-in day plus the last 4 digits of the guest's phone from the event
+details) and programs it on every lock that takes guest codes. The code works
+from check-in time until checkout.
 
 **Why this priority**: This is the core value proposition—automating the most tedious
 and error-prone task for rental hosts. Without this, the addon provides no unique value.
@@ -26,13 +54,14 @@ proper validity windows.
 
 **Acceptance Scenarios**:
 
-1. **Given** a subscribed calendar with a booking event containing "Last 4 Digits: 4567" 
-   for Dec 15-18, **When** the system syncs the calendar, **Then** PIN "4567" is 
-   programmed on selected locks with validity from Dec 15 check-in to Dec 18 checkout.
+1. **Given** a subscribed calendar (method: phone) with a booking event containing
+   "Last 4 Digits: 4567" for Dec 15-18 and 6-digit locks, **When** the system syncs
+   the calendar, **Then** the guest's code is "154567" and it is programmed on the
+   guest locks from Dec 15 check-in to Dec 18 checkout (4-digit locks: "4567").
 
 2. **Given** a booking event without phone digits in description for Dec 20-23, 
-   **When** the system syncs, **Then** a date-based PIN is generated (e.g., "2023" 
-   from day 20 + day 23) and programmed automatically.
+   **When** the system syncs, **Then** a random unique code is generated, the
+   Guests page says why, and it is programmed automatically.
 
 3. **Given** an active guest PIN on a lock, **When** the checkout time passes, 
    **Then** the PIN is removed from the lock within 15 minutes.
@@ -43,6 +72,14 @@ proper validity windows.
 
 5. **Given** a future reservation with a generated PIN, **When** the host triggers 
    PIN regeneration, **Then** a new PIN is generated and the lock is updated.
+
+6. **Given** two back-to-back bookings with an 11:00 checkout, **When** the host
+   gives the incoming guest a 10:00 early check-in, **Then** it is refused because
+   it overlaps the outgoing guest's stay; 11:30 is accepted.
+
+7. **Given** a booking that disappears from its calendar before it ends, **When**
+   the calendar syncs, **Then** the booking is marked cancelled and its code is
+   removed from the locks.
 
 ---
 
@@ -118,6 +155,11 @@ with configured locks and verifying they appear in the UI with correct status.
 
 ### User Story 4 - Multi-Calendar Support (Priority: P4)
 
+> **Status**: multiple calendars are supported, but all of them feed the same
+> guest locks (the locks with guest codes turned on). Per-calendar routing
+> (scenario 1) and cross-platform deduplication (scenario 2) are not
+> implemented.
+
 A host with multiple rental units (or multiple platforms for one unit) needs to 
 subscribe to several calendars and route each to the appropriate lock(s).
 
@@ -175,9 +217,10 @@ a 1-week period.
 
 ### Edge Cases
 
-- **Duplicate PINs**: Two different guests generate the same PIN (e.g., same last-4 
-  or same check-in/out pattern) for overlapping periods—system must detect conflict 
-  and alert host, suggesting regeneration for one reservation.
+- **Duplicate PINs**: Two different guests would get the same PIN (e.g., same last-4 
+  or same check-in/out pattern). The system never writes a code another current
+  guest or a static PIN uses: the later booking gets a random code instead, and
+  the reason is shown.
 - **Lock at PIN capacity**: All slots full when new guest booking arrives—system 
   must alert host and suggest cleanup of expired codes.
 - **Calendar sync failure**: Calendar URL becomes unreachable—system must retain 
@@ -186,15 +229,16 @@ a 1-week period.
   must queue change and apply when lock reconnects.
 - **Timezone handling**: Calendar in different timezone than property location—system 
   must normalize all times to property's local timezone.
-- **Event description changes**: Guest event description modified after PIN generated 
-  via description-random method—system should warn host that PIN may change on 
-  next sync if regeneration is enabled, or preserve existing PIN if already 
-  programmed to lock.
-- **Event date changes**: Reservation dates modified after date-based PIN generated—
-  system should handle gracefully: update PIN if future reservation, preserve if 
-  guest already checked in.
+- **Event changes**: Dates or phone digits change after the code was made—
+  bookings that haven't started get a new code by their calendar's method; a guest
+  already checked in keeps theirs; codes set by hand are never changed.
+  Early/late times are reset if the dates change.
 - **Phone pattern not found**: Event description lacks "(Last 4 Digits): XXXX" 
-  pattern—system falls back to next generation method without error.
+  pattern—the booking gets a random code without error.
+- **Blocked dates**: Events such as "Airbnb (Not available)" or "Blocked" are not
+  bookings and get no code.
+- **Calendar feed returns nothing**: an empty feed doesn't cancel upcoming stays
+  (more likely an outage).
 
 ## Requirements *(mandatory)*
 
@@ -203,29 +247,43 @@ a 1-week period.
 **Calendar Management**
 - **FR-001**: System MUST accept iCal/ICS calendar URLs for subscription
 - **FR-002**: System MUST sync calendars at a configurable interval (default: 15 minutes)
-- **FR-003**: System MUST extract guest phone numbers from calendar event descriptions 
-  or custom fields using configurable patterns
-- **FR-004**: System MUST support multiple calendars with independent lock assignments
+- **FR-003**: System MUST extract the guest's phone last 4, confirmation code and
+  reservation link from calendar event descriptions (Airbnb's format)
+- **FR-004**: System MUST support multiple calendars; all of them feed the locks
+  that have guest codes turned on
+- **FR-004a**: System MUST give each booking a window from the default check-in and
+  checkout times (Settings) and let the host set early check-in / late checkout per
+  booking, refusing times that overlap the neighbouring stays
+- **FR-004b**: System MUST mark a booking cancelled and remove its code when it
+  disappears from its calendar, and ignore blocked dates
 
 **PIN Generation**
-- **FR-005**: System MUST support four PIN generation methods with the following 
-  priority order (first successful method wins):
-  1. **Owner Custom Value**: User-specified PIN for a specific reservation (highest priority)
-  2. **Phone Last-4 Extraction**: Parse "(Last 4 Digits): XXXX" or "Last 4 Digits: XXXX" 
-     patterns from event description (most stable automated method)
-  3. **Description-Based Random**: Generate deterministic 4+ digit code derived from 
-     event description content (changes if description changes)
-  4. **Date-Based Code (Default/Fallback)**: Generate 4+ digit code from check-in day 
-     combined with check-out day (always succeeds, changes if dates change)
-- **FR-006**: System MUST use Date-Based Code as automatic fallback when all other 
-  configured generation methods fail to produce a valid PIN
-- **FR-007**: System MUST allow optional PIN regeneration for reservations where 
-  start or end dates are at least 1 day in the future
-- **FR-008**: System MUST detect and alert on PIN collisions (same PIN, overlapping dates)
-- **FR-009**: System MUST allow configuring minimum PIN length (default: 4 digits, 
-  configurable to 4-8 digits)
-
-**Static PIN Management**  
+- **FR-005**: Each calendar MUST choose one method for its guests' codes:
+  1. **Phone**: check-in day + phone last 4, filled to the code length (default)
+  2. **Stay dates**: e.g. 6 digits = check-in month, check-in day, checkout day
+  3. **Confirmation code**: digits derived from the booking's confirmation code
+  4. **Random**
+  A code set by the host (Set code / New code) overrides the method and is kept.
+- **FR-006**: System MUST fall back to a random code, and say why, when the method
+  can't produce one or its code is already in use
+- **FR-007**: System MUST allow regenerating or setting a guest's code until the
+  stay ends; changing a calendar's method re-codes bookings that haven't started
+- **FR-008**: System MUST NOT give a guest a code used by another current guest or
+  a static PIN
+- **FR-009**: System MUST allow configuring the guest PIN length range (default: 4-8
+  digits, configurable within 4-8) for locks that don't enforce their own length
+- **FR-009a**: System MUST read each lock's code length from Z-Wave JS (e.g. the
+  Configuration CC parameter "User Code PIN Length" on Schlage/Allegion locks) and
+  reject static or custom PINs of any other length before writing them
+- **FR-009b**: All calendars share one group of locks and each guest gets one code
+  for every lock. Guest codes MUST use the shortest PIN length (>= 4) among the
+  locks; locks using another length are flagged and get no guest PINs. Locks using
+  fewer than 4 digits MUST get no guest or static PINs
+- **FR-009c**: System MUST let the user change a lock's PIN length, after
+  confirming that the lock deletes every code on it, and then re-read the lock and
+  rewrite managed PINs
+- **FR-009d**: System MUST let the user clear a slot (an unmanaged or hidden code,
+  or a static PIN on one lock) as part of the reviewed slot map changes
 - **FR-010**: System MUST support creating named static PINs with user-defined codes
 - **FR-011**: System MUST support time-of-day restrictions (start time, end time)
 - **FR-012**: System MUST support day-of-week restrictions (any combination of days)
@@ -241,8 +299,8 @@ a 1-week period.
 - **FR-016**: System MUST track available PIN slots per lock and prevent over-allocation
 - **FR-017**: System MUST detect and utilize Z-Wave JS UI when present for direct 
   Z-Wave communication
-- **FR-018**: System MUST detect and utilize Zigbee2MQTT when present for direct 
-  MQTT communication
+- **FR-018**: System MUST detect Zigbee2MQTT when present (Zigbee lock codes are
+  written through Home Assistant; direct MQTT writes are not implemented)
 
 **Battery Efficiency**
 - **FR-019**: System MUST batch PIN operations when multiple changes are pending 
@@ -250,7 +308,8 @@ a 1-week period.
 - **FR-020**: System MUST minimize lock wake-ups by scheduling non-urgent updates 
   during optimal windows (when lock is already awake for other operations, or 
   batched with other pending changes within a 30-second window)
-- **FR-021**: System MUST track and display estimated battery impact of operations
+- **FR-021**: *(Not implemented)* System MUST track and display estimated battery
+  impact of operations
 
 **User Interface**
 - **FR-022**: System MUST provide a web-based configuration UI accessible from 
@@ -258,11 +317,23 @@ a 1-week period.
 - **FR-023**: System MUST display current PIN status for all managed locks
 - **FR-024**: System MUST provide notifications for errors and required actions
 - **FR-025**: System MUST allow manual override/addition of PINs for edge cases
+- **FR-026**: System MUST show live lock status (state, battery, Z-Wave node
+  status, recent activity) and allow lock/unlock and refresh
+- **FR-027**: System MUST let the host check that a static PIN is on its locks and
+  re-write a lock that doesn't match
+- **FR-028**: System MUST send Home Assistant notifications, per chosen notify
+  service and event type (guest codes, static PINs, problems), never including codes
+- **FR-029**: System MUST require an API token for any access that doesn't come
+  through the Home Assistant sidebar; tokens have read, lock-control or full
+  scope, optional expiry, are shown once and stored hashed
+- **FR-030**: System MUST provide a dashboard with the current and next guest,
+  lock health, items needing attention, upcoming stays, static PINs on now and
+  recent lock activity, each linking to where it can be inspected
 
 ### Assumptions
 
-- Date-based fallback ensures every reservation can receive a PIN even without 
-  phone data or stable descriptions
+- The random fallback ensures every reservation can receive a PIN even without 
+  phone data
 - Locks support at least 4 programmable PIN slots (industry standard for smart locks)
 - Home Assistant installation is version 2023.1 or newer (for current entity services)
 - Property timezone is configured correctly in Home Assistant
@@ -272,13 +343,13 @@ a 1-week period.
 ### Key Entities
 
 - **Calendar Subscription**: Represents a subscribed rental calendar (URL, name, 
-  sync status, assigned locks, last sync timestamp)
-- **Guest PIN**: Auto-generated temporary PIN derived from calendar event (source 
-  event, PIN code, generation method used, validity start/end, assigned locks, 
-  status, regeneration eligibility)
-- **PIN Generation Method**: Strategy used to derive PIN code (owner-custom, 
-  phone-last4, description-random, date-based). Includes success/failure status 
-  and fallback chain.
+  sync status, code method, last sync timestamp)
+- **Guest PIN (stay)**: A booking and its code (source event, dates, window,
+  early/late times, code and how it was made, confirmation code, lock slots,
+  status, cancelled)
+- **Code Method**: How a calendar makes codes (phone, dates, confirmation,
+  random), with random as the fallback and "custom" for codes set by hand
+- **API Token**: Named credential with a scope and optional expiry, stored hashed
 - **Static PIN**: User-defined recurring PIN (name, code, day/time restrictions, 
   assigned locks, enabled status)
 - **Managed Lock**: A lock under addon management (HA entity reference, protocol 

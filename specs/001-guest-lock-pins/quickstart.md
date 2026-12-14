@@ -49,14 +49,17 @@ go test ./...
 ### Running Locally
 
 ```bash
-# Set environment variables for local development
-export DATABASE_PATH="./data/dev.db"
+# Point at a Home Assistant instance
 export HA_URL="http://homeassistant.local:8123"
 export HA_TOKEN="your-long-lived-access-token"
-export LOG_LEVEL="debug"
+export ZWAVE_JS_UI_WS_URL="ws://homeassistant.local:3000"   # optional, for direct Z-Wave
 
-# Run the server
-go run ./cmd/server
+# Treat requests from this machine like the HA sidebar (no API token needed).
+# Only for local development: in the add-on only the Supervisor is trusted.
+export GLM_INGRESS_PROXY_IP=127.0.0.1
+
+# Run the server (database in ./data, UI from ../frontend/dist)
+go run ./cmd/server -data ./data -addr :8099 -static ../frontend/dist
 
 # Server starts on http://localhost:8099
 ```
@@ -65,13 +68,15 @@ go run ./cmd/server
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `DATABASE_PATH` | Yes | `/data/guest-lock-manager.db` | SQLite database file path |
-| `HA_URL` | Yes | - | Home Assistant base URL |
-| `HA_TOKEN` | Yes | - | Long-lived access token |
-| `LOG_LEVEL` | No | `info` | Log level (debug, info, warn, error) |
-| `PORT` | No | `8099` | HTTP server port |
-| `ZWAVE_JS_URL` | No | - | Z-Wave JS UI WebSocket URL |
-| `MQTT_BROKER` | No | - | MQTT broker URL for Zigbee2MQTT |
+| `HA_URL` | Outside the add-on | `http://supervisor/core` | Home Assistant base URL |
+| `HA_TOKEN` | Outside the add-on | `SUPERVISOR_TOKEN` | Long-lived access token (the add-on uses the Supervisor token) |
+| `ZWAVE_JS_UI_WS_URL` | No | add-on option | Z-Wave JS server WebSocket URL, for direct Z-Wave reads/writes |
+| `ZWAVE_JS_UI_API_KEY` | No | - | API key, if your Z-Wave JS server needs one |
+| `ZIGBEE2MQTT_URL` | No | `http://localhost:8080` | Only used to detect Zigbee2MQTT |
+| `GLM_INGRESS_PROXY_IP` | No | `172.30.32.2` | Peer address trusted as the HA sidebar (ingress); everything else needs an API token |
+
+Command-line flags: `-addr` (default `:8099`), `-data` (database directory,
+default `/data`), `-static` (built UI, default `./static`).
 
 ### Code Structure
 
@@ -112,12 +117,10 @@ npm run dev
 
 ### Connecting to Backend
 
-Create `.env.local` for development:
-
-```env
-VITE_API_URL=http://localhost:8099/api
-VITE_WS_URL=ws://localhost:8099/api/ws
-```
+The Vite dev server proxies `/api` (including the WebSocket) to
+`http://localhost:8099`, so no configuration is needed. With
+`GLM_INGRESS_PROXY_IP=127.0.0.1` on the backend, no API token is needed either;
+otherwise the page asks for one.
 
 ### Code Structure
 
@@ -160,6 +163,9 @@ docker run -d \
   -e HA_URL="http://host.docker.internal:8123" \
   -e HA_TOKEN="your-token" \
   guest-lock-manager:dev
+# Outside Home Assistant there is no ingress, so the API needs a token. To
+# create the first one, also pass -e GLM_INGRESS_PROXY_IP=<your machine's IP
+# as seen by the container>, open Settings → API tokens, then remove it.
 ```
 
 ### Multi-arch Build (for release)
@@ -230,6 +236,17 @@ HA_URL=http://localhost:8123 HA_TOKEN=xxx go test -tags=integration ./...
    ```bash
    ha addons logs local_guest-lock-manager
    ```
+
+Or use the dev loop, which copies the repo over SSH, rebuilds and restarts the
+local add-on (needs the SSH add-on with key access):
+
+```bash
+HA_HOST=homeassistant.local make ha-deploy   # build, install/rebuild, restart
+make ha-logs                                 # recent add-on logs
+make ha-follow                               # follow logs
+```
+
+See `scripts/ha-dev.sh` for the other commands and settings.
 
 ### Addon Configuration
 
