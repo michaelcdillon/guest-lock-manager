@@ -5,6 +5,3 @@ ADD COLUMN state TEXT NOT NULL DEFAULT 'unknown'
 
 
 
-
-
-
