@@ -31,36 +31,12 @@ func NewZWaveJSUIClient() *ZWaveJSUIClient {
 
 // SetUserCode writes a user code directly via Z-Wave JS UI.
 func (c *ZWaveJSUIClient) SetUserCode(ctx context.Context, nodeID, slot int, code string) error {
-	return c.call(ctx, zwaveJSUICommand{
-		Command:      "node.execute_command",
-		NodeID:       nodeID,
-		Endpoint:     0,
-		CommandClass: 99, // USER_CODE
-		MethodName:   "setUserCode",
-		Args:         []any{slot, code},
-	})
+	return c.call(ctx, nodeID, []any{slot, code}, false)
 }
 
 // ClearUserCode removes a user code directly via Z-Wave JS UI.
 func (c *ZWaveJSUIClient) ClearUserCode(ctx context.Context, nodeID, slot int) error {
-	return c.call(ctx, zwaveJSUICommand{
-		Command:      "node.execute_command",
-		NodeID:       nodeID,
-		Endpoint:     0,
-		CommandClass: 99, // USER_CODE
-		MethodName:   "clearUserCode",
-		Args:         []any{slot},
-	})
-}
-
-type zwaveJSUICommand struct {
-	Command      string `json:"command"`
-	NodeID       int    `json:"nodeId"`
-	Endpoint     int    `json:"endpoint"`
-	CommandClass int    `json:"commandClass"`
-	MethodName   string `json:"methodName"`
-	// Args vary per method; we keep it generic.
-	Args []any `json:"args"`
+	return c.call(ctx, nodeID, []any{slot}, true)
 }
 
 type zwaveJSUIResponse struct {
@@ -69,7 +45,50 @@ type zwaveJSUIResponse struct {
 	MessageID string `json:"messageId"`
 }
 
-func (c *ZWaveJSUIClient) call(ctx context.Context, cmd zwaveJSUICommand) error {
+func (c *ZWaveJSUIClient) call(ctx context.Context, nodeID int, args []any, clear bool) error {
+	// Try multiple command shapes to accommodate API differences.
+	method := "setUserCode"
+	if clear {
+		method = "clearUserCode"
+	}
+	variants := []map[string]any{
+		{
+			"command":      "node.invoke_cc_api",
+			"nodeId":       nodeID,
+			"endpoint":     0,
+			"commandClass": 99, // USER_CODE
+			"methodName":   method,
+			"args":         args,
+		},
+		{
+			"command":      "node.execute_command",
+			"nodeId":       nodeID,
+			"endpoint":     0,
+			"commandClass": 99,
+			"methodName":   method,
+			"args":         args,
+		},
+	}
+
+	var lastErr error
+	for idx, payload := range variants {
+		if err := c.callOnce(ctx, payload, nodeID); err != nil {
+			lastErr = err
+			if strings.Contains(err.Error(), "unknown_command") {
+				// try next variant
+				continue
+			}
+			return err
+		}
+		if idx > 0 {
+			log.Printf("Z-Wave JS UI command succeeded using fallback variant %d", idx+1)
+		}
+		return nil
+	}
+	return lastErr
+}
+
+func (c *ZWaveJSUIClient) callOnce(ctx context.Context, payload map[string]any, nodeID int) error {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
@@ -94,7 +113,7 @@ func (c *ZWaveJSUIClient) call(ctx context.Context, cmd zwaveJSUICommand) error 
 	_, _, _ = conn.ReadMessage()
 
 	_ = conn.SetWriteDeadline(deadline)
-	if err := conn.WriteJSON(cmd); err != nil {
+	if err := conn.WriteJSON(payload); err != nil {
 		return fmt.Errorf("send command to %s: %w", wsURL, err)
 	}
 
@@ -113,6 +132,6 @@ func (c *ZWaveJSUIClient) call(ctx context.Context, cmd zwaveJSUICommand) error 
 		return fmt.Errorf("zwave_js_ui error: %s response=%s", resp.Error, strings.TrimSpace(string(data)))
 	}
 
-	log.Printf("Z-Wave JS UI command success via %s in %v (node=%d slot=%v op=%s)", wsURL, time.Since(start), cmd.NodeID, cmd.Args, cmd.MethodName)
+	log.Printf("Z-Wave JS UI command success via %s in %v (node=%d payload=%v)", wsURL, time.Since(start), nodeID, payload)
 	return nil
 }

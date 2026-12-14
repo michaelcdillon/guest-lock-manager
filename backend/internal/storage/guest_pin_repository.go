@@ -333,3 +333,6 @@ func (r *GuestPINRepository) GetLockAssignments(ctx context.Context, guestPINID 
 
 
 
+
+
+
