@@ -66,7 +66,10 @@ func (c *ZWaveJSUIClient) SetUserCode(ctx context.Context, nodeID, slot int, cod
 		},
 		"value": code,
 	}
-	return c.run(ctx, nodeID, "set", slot, primary, fallback)
+	if err := c.run(ctx, nodeID, "set", slot, primary, fallback); err != nil {
+		return err
+	}
+	return c.verifyUserCode(ctx, nodeID, slot, code)
 }
 
 // ClearUserCode removes a user code directly via Z-Wave JS UI.
@@ -90,7 +93,10 @@ func (c *ZWaveJSUIClient) ClearUserCode(ctx context.Context, nodeID, slot int) e
 		},
 		"value": userIDStatusAvail,
 	}
-	return c.run(ctx, nodeID, "clear", slot, primary, fallback)
+	if err := c.run(ctx, nodeID, "clear", slot, primary, fallback); err != nil {
+		return err
+	}
+	return c.verifyUserCode(ctx, nodeID, slot, "")
 }
 
 type zwaveServerMessage struct {
@@ -308,4 +314,121 @@ func (c *ZWaveJSUIClient) dialHello(ctx context.Context) (*websocket.Conn, zwave
 		return nil, hello, err
 	}
 	return conn, hello, nil
+}
+
+// UserCodeSlot is one User Code CC slot as Z-Wave JS knows it.
+type UserCodeSlot struct {
+	// Status is the userIdStatus: 0 available, 1 enabled, 2 disabled; nil if not cached.
+	Status *int
+	// Code is the cached code; locks that hide codes report asterisks.
+	Code string
+}
+
+// InUse reports whether the slot holds a code.
+func (s UserCodeSlot) InUse() bool { return s.Status != nil && *s.Status != 0 }
+
+// Masked reports whether the lock hides this slot's code.
+func (s UserCodeSlot) Masked() bool {
+	return s.Code != "" && strings.Trim(s.Code, "*") == ""
+}
+
+// CachedUserCodes returns the user code slots Z-Wave JS has cached for a node,
+// without any radio traffic. Slots it has never read are absent.
+func (c *ZWaveJSUIClient) CachedUserCodes(ctx context.Context, nodeID int) (map[int]UserCodeSlot, error) {
+	res, err := c.Invoke(ctx, map[string]any{"command": "start_listening"})
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		State struct {
+			Nodes []struct {
+				NodeID int `json:"nodeId"`
+				Values []struct {
+					CommandClass int             `json:"commandClass"`
+					Property     any             `json:"property"`
+					PropertyKey  any             `json:"propertyKey"`
+					Value        json.RawMessage `json:"value"`
+				} `json:"values"`
+			} `json:"nodes"`
+		} `json:"state"`
+	}
+	if err := json.Unmarshal(res, &out); err != nil {
+		return nil, fmt.Errorf("decode Z-Wave JS state: %w", err)
+	}
+	slots := map[int]UserCodeSlot{}
+	for _, n := range out.State.Nodes {
+		if n.NodeID != nodeID {
+			continue
+		}
+		for _, v := range n.Values {
+			key, ok := v.PropertyKey.(float64)
+			if v.CommandClass != ccUserCode || !ok {
+				continue
+			}
+			sl := slots[int(key)]
+			switch fmt.Sprint(v.Property) {
+			case "userIdStatus":
+				var st int
+				if json.Unmarshal(v.Value, &st) == nil {
+					sl.Status = &st
+				}
+			case "userCode":
+				_ = json.Unmarshal(v.Value, &sl.Code)
+			}
+			slots[int(key)] = sl
+		}
+		return slots, nil
+	}
+	return nil, fmt.Errorf("node %d not found in Z-Wave JS", nodeID)
+}
+
+// readUserCode reads a slot from the lock (radio round trip).
+func (c *ZWaveJSUIClient) readUserCode(ctx context.Context, nodeID, slot int) (status *int, code string, err error) {
+	raw, err := c.GetUserCode(ctx, nodeID, slot)
+	if err != nil {
+		return nil, "", err
+	}
+	var r struct {
+		Response *struct {
+			UserIDStatus *int   `json:"userIdStatus"`
+			UserCode     string `json:"userCode"`
+		} `json:"response"`
+	}
+	if err := json.Unmarshal(raw, &r); err != nil || r.Response == nil {
+		return nil, "", nil // the lock did not answer this read
+	}
+	return r.Response.UserIDStatus, r.Response.UserCode, nil
+}
+
+// verifyUserCode reads a slot back after a write. want == "" means the slot
+// should be empty. Locks can accept a Set at the Z-Wave level and still
+// refuse it (Schlage rejects a code already used in another slot), so a
+// mismatch is an error. If the lock never answers the read, the write is
+// accepted with a warning rather than failed.
+func (c *ZWaveJSUIClient) verifyUserCode(ctx context.Context, nodeID, slot int, want string) error {
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(1500 * time.Millisecond)
+		}
+		status, code, err := c.readUserCode(ctx, nodeID, slot)
+		if err != nil || status == nil {
+			continue
+		}
+		masked := code != "" && strings.Trim(code, "*") == ""
+		if want == "" {
+			if *status == userIDStatusAvail {
+				return nil
+			}
+			return fmt.Errorf("slot %d still in use after clear (status %d)", slot, *status)
+		}
+		if *status == userIDStatusEnabled && (code == want || masked) {
+			return nil
+		}
+		if *status == userIDStatusAvail {
+			return fmt.Errorf("lock rejected the code for slot %d (slot reads empty); it may already be used in another slot on this lock", slot)
+		}
+		return fmt.Errorf("slot %d reads back status %d with a different code", slot, *status)
+	}
+	log.Printf("Z-Wave JS UI: could not read back node %d slot %d to verify; assuming the write took", nodeID, slot)
+	return nil
 }

@@ -3,6 +3,7 @@
 //
 //	zwtest [-url ws://host:3000] info
 //	zwtest nodes                      # list nodes; marks ones with User Code CC (99)
+//	zwtest codes <nodeId> [-show]     # user codes cached by Z-Wave JS (no radio traffic; masked unless -show)
 //	zwtest get   <nodeId> <slot>      # read a slot (wakes the lock)
 //	zwtest set   <nodeId> <slot> <code>   # WRITES to the lock
 //	zwtest clear <nodeId> <slot>          # WRITES to the lock
@@ -15,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/guest-lock-manager/backend/internal/lock"
@@ -48,6 +50,10 @@ func main() {
 		}
 	case "nodes":
 		err = listNodes(ctx, c)
+	case "codes":
+		need(args, 2)
+		show := len(args) > 2 && args[2] == "-show"
+		err = cachedCodes(ctx, c, atoi(args[1]), show)
 	case "get":
 		need(args, 3)
 		var res json.RawMessage
@@ -139,4 +145,32 @@ func atoi(s string) int {
 		os.Exit(2)
 	}
 	return v
+}
+
+// cachedCodes prints the User Code CC values Z-Wave JS holds in its cache for a node.
+func cachedCodes(ctx context.Context, c *lock.ZWaveJSUIClient, nodeID int, show bool) error {
+	slots, err := c.CachedUserCodes(ctx, nodeID)
+	if err != nil {
+		return err
+	}
+	names := map[int]string{0: "available", 1: "enabled", 2: "disabled", 3: "messaging", 4: "passage"}
+	known := 0
+	for i := 1; i <= 250; i++ {
+		sl, ok := slots[i]
+		if !ok {
+			continue
+		}
+		st := "unknown"
+		if sl.Status != nil {
+			st = names[*sl.Status]
+			known++
+		}
+		code := sl.Code
+		if !show && code != "" {
+			code = strings.Repeat("*", len(code))
+		}
+		fmt.Printf("slot %3d  %-9s  %s\n", i, st, code)
+	}
+	fmt.Printf("%d slots with cached values\n", known)
+	return nil
 }
