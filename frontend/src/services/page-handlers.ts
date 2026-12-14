@@ -5,9 +5,16 @@
  * This bridges the gap between inline HTML event handlers and ES modules.
  */
 
+import { initSlotMap, stopSlotMap } from '../components/slot-map';
+import { startLockStatus, stopLockStatus } from '../components/lock-status';
+import { initGuests, stopGuests } from '../components/guest-list';
+import { initNotificationSettings } from '../components/notification-settings';
+import { initTokenSettings } from '../components/token-settings';
+import { initDashboard, stopDashboard } from '../components/dashboard';
+import { refreshLock, refreshLockRows, toggleLockDetails } from '../components/lock-list';
 import { Modal } from 'bootstrap';
-import { api } from './api';
-import { renderPinCards, pinsBusy } from '../components/static-pin-list';
+import { api, CODE_METHODS, type CodeMethod } from './api';
+import { renderPinCards, pinsBusy, verifyResults } from '../components/static-pin-list';
 
 // Store modal instances for reuse
 const modals = new Map<string, Modal>();
@@ -62,12 +69,29 @@ async function submitAddCalendar(): Promise<void> {
       url,
       sync_interval_min: interval,
       enabled: true,
+      code_method: (document.getElementById('calendarCodeMethod') as HTMLSelectElement).value as CodeMethod,
     });
 
     hideModal('addCalendarModal');
     location.reload();
   } catch (error) {
     alert('Error: ' + (error instanceof Error ? error.message : 'Failed to add calendar'));
+  }
+}
+
+async function setCalendarCodeMethod(id: string, method: string): Promise<void> {
+  const label = CODE_METHODS.find((m) => m.value === method)?.label ?? method;
+  if (!confirm(`Use "${label}" for this calendar's guest codes?\n\nBookings that haven't checked in get new codes now (codes you set by hand stay). Guests staying now keep theirs.`)) {
+    location.reload();
+    return;
+  }
+  try {
+    const r = await api.setCalendarCodeMethod(id, method as CodeMethod);
+    if (r.sync_error) alert('Saved, but the sync failed: ' + r.sync_error);
+    location.reload();
+  } catch (error) {
+    alert('Error: ' + (error instanceof Error ? error.message : 'Failed to change guest codes'));
+    location.reload();
   }
 }
 
@@ -126,34 +150,21 @@ async function discoverLocks(): Promise<void> {
   }
 }
 
-function editLock(id: string, name: string, totalSlots: number, guestSlots: number, staticSlots: number): void {
+function editLock(id: string, name: string): void {
   (document.getElementById('editLockId') as HTMLInputElement).value = id;
   (document.getElementById('lockName') as HTMLInputElement).value = name;
-  (document.getElementById('totalSlots') as HTMLInputElement).value = String(totalSlots || 0);
-  (document.getElementById('guestSlots') as HTMLInputElement).value = String(guestSlots);
-  (document.getElementById('staticSlots') as HTMLInputElement).value = String(staticSlots);
   showModal('editLockModal');
 }
 
 async function saveLock(): Promise<void> {
   const id = (document.getElementById('editLockId') as HTMLInputElement).value;
-  const name = (document.getElementById('lockName') as HTMLInputElement).value;
-  const totalSlots = parseInt((document.getElementById('totalSlots') as HTMLInputElement).value, 10);
-  const guestSlots = parseInt((document.getElementById('guestSlots') as HTMLInputElement).value, 10);
-  const staticSlots = parseInt((document.getElementById('staticSlots') as HTMLInputElement).value, 10);
-
-  if (!Number.isFinite(totalSlots) || !Number.isFinite(guestSlots) || !Number.isFinite(staticSlots)) {
-    alert('Please provide valid numbers for slots.');
+  const name = (document.getElementById('lockName') as HTMLInputElement).value.trim();
+  if (!name) {
+    alert('Please enter a name.');
     return;
   }
-
-  if (guestSlots + staticSlots > totalSlots) {
-    alert('Guest slots + Static slots cannot exceed Total slots.');
-    return;
-  }
-
   try {
-    await api.updateLock(id, { name, total_slots: totalSlots, guest_slots: guestSlots, static_slots: staticSlots });
+    await api.updateLock(id, { name });
     hideModal('editLockModal');
     location.reload();
   } catch (error) {
@@ -178,9 +189,87 @@ async function deleteLock(id: string, name: string): Promise<void> {
 // Static PIN Page Handlers
 // ============================================================================
 
-function setLockChecks(lockIds: string[] | null): void {
+/** Slots already in use per lock (from the last suggestion), with why. */
+let slotTaken: Record<string, Record<string, string>> = {};
+let editingPinId = '';
+
+function setLockChecks(lockIds: string[] | null, slots: Record<string, number> = {}): void {
   document.querySelectorAll<HTMLInputElement>('.lock-check').forEach(cb => {
-    cb.checked = lockIds === null ? true : lockIds.includes(cb.value);
+    cb.checked = lockIds === null ? !cb.disabled : lockIds.includes(cb.value);
+  });
+  document.querySelectorAll<HTMLInputElement>('.lock-slot').forEach(inp => {
+    const lockId = inp.dataset.lock!;
+    inp.value = slots[lockId] ? String(slots[lockId]) : '';
+    inp.dataset.dirty = slots[lockId] ? '1' : '';
+    const note = document.getElementById(`slotnote-${lockId}`);
+    if (note) note.textContent = '';
+  });
+  slotTaken = {};
+  syncSlotInputs();
+}
+
+/** Enable slot inputs for ticked locks and fetch suggestions for them. */
+async function syncSlotInputs(): Promise<void> {
+  const ids: string[] = [];
+  document.querySelectorAll<HTMLInputElement>('.lock-check').forEach(cb => {
+    const inp = document.getElementById(`slot-${cb.value}`) as HTMLInputElement | null;
+    if (!inp) return;
+    inp.disabled = !cb.checked;
+    if (cb.checked) ids.push(cb.value);
+    else {
+      const note = document.getElementById(`slotnote-${cb.value}`);
+      if (note) note.textContent = '';
+    }
+  });
+  if (!ids.length) return;
+  try {
+    const sugg = await api.suggestStaticSlots(ids, editingPinId || undefined);
+    for (const sg of sugg) {
+      slotTaken[sg.lock_id] = sg.taken || {};
+      const inp = document.getElementById(`slot-${sg.lock_id}`) as HTMLInputElement | null;
+      if (!inp || inp.disabled) continue;
+      if (!inp.dataset.dirty && sg.slot) inp.value = String(sg.slot);
+      checkSlotInput(inp, sg.note || (sg.current ? '' : inp.dataset.dirty ? '' : 'Suggested: first free slot outside the guest range'));
+    }
+  } catch (e) {
+    console.warn('Slot suggestions failed', e);
+  }
+}
+
+/** Flag a slot that's taken or in the guest range. */
+function checkSlotInput(inp: HTMLInputElement, fallback = ''): void {
+  const lockId = inp.dataset.lock!;
+  const note = document.getElementById(`slotnote-${lockId}`);
+  if (!note) return;
+  const n = Number(inp.value);
+  const gs = Number(inp.dataset.gs), ge = Number(inp.dataset.ge);
+  let msg = '', warn = false;
+  if (inp.value && (!Number.isInteger(n) || n < 1 || n > Number(inp.max))) {
+    msg = `Pick a slot from 1 to ${inp.max}`; warn = true;
+  } else if (n && gs && n >= gs && n <= ge) {
+    msg = `Slot ${n} is in the guest range (${gs}–${ge})`; warn = true;
+  } else if (n && slotTaken[lockId]?.[String(n)]) {
+    msg = `Slot ${n} is taken: ${slotTaken[lockId][String(n)]}`; warn = true;
+  } else {
+    msg = fallback;
+  }
+  note.textContent = msg;
+  note.classList.toggle('text-warning', warn);
+}
+
+let slotListenersBound = false;
+function bindSlotListeners(): void {
+  if (slotListenersBound) return;
+  slotListenersBound = true;
+  document.addEventListener('change', (e) => {
+    if ((e.target as HTMLElement).classList?.contains('lock-check')) syncSlotInputs();
+  });
+  document.addEventListener('input', (e) => {
+    const t = e.target as HTMLInputElement;
+    if (t.classList?.contains('lock-slot')) {
+      t.dataset.dirty = '1';
+      checkSlotInput(t);
+    }
   });
 }
 
@@ -190,6 +279,8 @@ function showAddPinModal(): void {
   (document.getElementById('pinId') as HTMLInputElement).value = '';
   (document.getElementById('scheduleSection') as HTMLElement).style.display = 'block';
   // New PINs default to every lock; the user can untick any.
+  editingPinId = '';
+  bindSlotListeners();
   setLockChecks(null);
   showModal('pinModal');
 }
@@ -216,10 +307,13 @@ function editPin(id: string): void {
   (document.getElementById('pinId') as HTMLInputElement).value = pin.id;
   (document.getElementById('pinName') as HTMLInputElement).value = pin.name;
   (document.getElementById('pinCode') as HTMLInputElement).value = pin.pin_code;
-  (document.getElementById('pinSlot') as HTMLInputElement).value = String(pin.slot_number ?? 1);
   (document.getElementById('alwaysActive') as HTMLInputElement).checked = pin.always_active;
   (document.getElementById('scheduleSection') as HTMLElement).style.display = pin.always_active ? 'none' : 'block';
-  setLockChecks(pin.lock_ids || []);
+  editingPinId = pin.id;
+  bindSlotListeners();
+  const slots: Record<string, number> = {};
+  (pin.locks || []).forEach(l => { slots[l.lock_id] = l.slot_number; });
+  setLockChecks(pin.lock_ids || [], slots);
 
   document.querySelectorAll<HTMLInputElement>('.day-check').forEach(cb => cb.checked = false);
   (pin.schedules || []).forEach(s => {
@@ -235,7 +329,6 @@ async function savePin(): Promise<void> {
   const id = (document.getElementById('pinId') as HTMLInputElement).value;
   const name = (document.getElementById('pinName') as HTMLInputElement).value.trim();
   const code = (document.getElementById('pinCode') as HTMLInputElement).value.trim();
-  const slotNumber = parseInt((document.getElementById('pinSlot') as HTMLInputElement).value, 10);
   const alwaysActive = (document.getElementById('alwaysActive') as HTMLInputElement).checked;
   const lockIds = Array.from(document.querySelectorAll<HTMLInputElement>('.lock-check:checked')).map(cb => cb.value);
 
@@ -247,8 +340,25 @@ async function savePin(): Promise<void> {
     alert('PIN code must be 4-8 digits.');
     return;
   }
-  if (!Number.isFinite(slotNumber) || slotNumber <= 0) {
-    alert('Slot number must be a positive number.');
+  // Locks with a User Code PIN Length setting reject codes of any other length.
+  const wrongLength = Array.from(document.querySelectorAll<HTMLInputElement>('.lock-check:checked'))
+    .filter(cb => Number(cb.dataset.pinLength) > 0 && Number(cb.dataset.pinLength) !== code.length)
+    .map(cb => `${cb.dataset.name} only accepts ${cb.dataset.pinLength}-digit codes`);
+  if (wrongLength.length) {
+    alert(`This code has ${code.length} digits:\n${wrongLength.join('\n')}`);
+    return;
+  }
+  const lockSlots: { lock_id: string; slot_number: number }[] = [];
+  const badSlots: string[] = [];
+  for (const id of lockIds) {
+    const inp = document.getElementById(`slot-${id}`) as HTMLInputElement | null;
+    const n = Number(inp?.value);
+    const name = (document.getElementById(`lock-${id}`) as HTMLInputElement | null)?.dataset.name || id;
+    if (!inp || !Number.isInteger(n) || n < 1 || n > Number(inp.max)) badSlots.push(`${name}: pick a slot from 1 to ${inp?.max ?? '?'}`);
+    else lockSlots.push({ lock_id: id, slot_number: n });
+  }
+  if (badSlots.length) {
+    alert(badSlots.join('\n'));
     return;
   }
 
@@ -276,10 +386,11 @@ async function savePin(): Promise<void> {
     name,
     pin_code: code,
     always_active: alwaysActive,
-    slot_number: slotNumber,
     schedules,
     lock_ids: lockIds,
   };
+  // Per-lock slots (the server checks each for conflicts).
+  (data as any).locks = lockSlots;
 
   try {
     if (id) {
@@ -319,6 +430,37 @@ async function deletePin(id: string): Promise<void> {
     await refreshStaticPins();
   } catch (error) {
     alert('Delete failed: ' + (error instanceof Error ? error.message : 'Unknown error'));
+  }
+}
+
+/** Read a static PIN's slots back from its locks and show what each holds. */
+async function verifyPin(id: string): Promise<void> {
+  const btn = document.getElementById(`verify-btn-${id}`) as HTMLButtonElement | null;
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Checking…';
+  }
+  try {
+    const results = await api.verifyStaticPin(id);
+    for (const r of results) verifyResults.set(`${id}|${r.lock_id}`, r);
+  } catch (error) {
+    alert('Check failed: ' + (error instanceof Error ? error.message : 'Unknown error'));
+  }
+  await refreshStaticPins();
+}
+
+/** Write a static PIN to a lock again after a check found it wrong. */
+async function rewritePin(id: string, lockId: string, lockName: string, slot: number): Promise<void> {
+  const pin = findStaticPin(id);
+  if (!confirm(`Re-write "${pin?.name ?? 'this PIN'}" to ${lockName} slot ${slot}?\n\nWhatever is in that slot now is replaced.`)) {
+    return;
+  }
+  try {
+    await api.rewriteStaticPin(id, lockId);
+    verifyResults.delete(`${id}|${lockId}`);
+    await refreshStaticPins();
+  } catch (error) {
+    alert('Re-write failed: ' + (error instanceof Error ? error.message : 'Unknown error'));
   }
 }
 
@@ -435,10 +577,13 @@ export function initializePageHandlers(): void {
   (window as any).showAddCalendarModal = showAddCalendarModal;
   (window as any).submitAddCalendar = submitAddCalendar;
   (window as any).syncCalendar = syncCalendar;
+  (window as any).setCalendarCodeMethod = setCalendarCodeMethod;
   (window as any).deleteCalendar = deleteCalendar;
 
   // Lock handlers
   (window as any).discoverLocks = discoverLocks;
+  (window as any).toggleLockDetails = toggleLockDetails;
+  (window as any).refreshLock = refreshLock;
   (window as any).editLock = editLock;
   (window as any).saveLock = saveLock;
   (window as any).deleteLock = deleteLock;
@@ -450,6 +595,8 @@ export function initializePageHandlers(): void {
   (window as any).togglePin = togglePin;
   (window as any).deletePin = deletePin;
   (window as any).retryPin = retryPin;
+  (window as any).verifyPin = verifyPin;
+  (window as any).rewritePin = rewritePin;
   (window as any).forceDeletePin = forceDeletePin;
 
   // Settings handlers
@@ -473,9 +620,29 @@ export function initializePageListeners(pageName: string): void {
   });
   modals.clear();
   stopPinPolling();
+  stopSlotMap();
+  stopLockStatus();
+  stopGuests();
+  stopDashboard();
 
   // Page-specific initialization
   switch (pageName) {
+    case 'slot-map':
+      initSlotMap();
+      break;
+
+    case 'guests':
+      initGuests();
+      break;
+
+    case 'dashboard':
+      initDashboard();
+      break;
+
+    case 'locks':
+      startLockStatus(refreshLockRows);
+      break;
+
     case 'static-pins':
       lastPinsJson = JSON.stringify((window as any).__staticPins || []);
       pinPollTimer = window.setTimeout(refreshStaticPins, 2000);
@@ -492,6 +659,8 @@ export function initializePageListeners(pageName: string): void {
       break;
 
     case 'settings':
+      initNotificationSettings();
+      initTokenSettings();
       // Check integration status
       api.getStatus().then(status => {
         const zwaveStatus = document.getElementById('zwaveStatus');

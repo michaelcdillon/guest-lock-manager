@@ -3,6 +3,7 @@
  * 
  * Manages real-time communication with the backend.
  */
+import { getApiToken } from './api';
 
 /** WebSocket message structure */
 export interface WsMessage {
@@ -45,7 +46,8 @@ class WebSocketClient {
     console.log('WebSocket connecting to:', this.url);
 
     try {
-      this.ws = new WebSocket(this.url);
+      const token = getApiToken();
+      this.ws = new WebSocket(token ? `${this.url}?token=${encodeURIComponent(token)}` : this.url);
       this.ws.onopen = this.handleOpen.bind(this);
       this.ws.onclose = this.handleClose.bind(this);
       this.ws.onerror = this.handleError.bind(this);

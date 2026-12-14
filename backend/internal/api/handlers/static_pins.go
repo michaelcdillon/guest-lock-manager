@@ -1,10 +1,13 @@
 package handlers
 
 import (
+	"time"
+
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/guest-lock-manager/backend/internal/storage/models"
 	"net/http"
 	"regexp"
 	"strings"
@@ -36,6 +39,9 @@ type StaticPinResponse struct {
 	Schedules    []PinSchedule       `json:"schedules"`
 	LockIDs      []string            `json:"lock_ids"`
 	Locks        []StaticPinLockInfo `json:"locks"`
+	// ActiveNow: the schedule says the code should be on the locks right now
+	// (outside the schedule the add-on clears it from the locks).
+	ActiveNow bool `json:"active_now"`
 }
 
 // StaticPinLockInfo describes one lock a static PIN is assigned to.
@@ -48,6 +54,8 @@ type StaticPinLockInfo struct {
 	LastError    *string `json:"last_error,omitempty"`
 	// Removing: the lock was unassigned and the code is being cleared.
 	Removing bool `json:"removing"`
+	// Mismatch: a refresh found the lock doesn't hold what was written.
+	Mismatch *string `json:"mismatch,omitempty"`
 	// Phase of an in-progress write: "queued" (waiting for the batch
 	// window) or "writing"; empty when idle.
 	Phase      string  `json:"phase,omitempty"`
@@ -83,10 +91,18 @@ func loadStaticPinDetails(ctx context.Context, db *storage.DB, sync StaticPINSyn
 		}
 		rows.Close()
 	}
+	{
+		m := &models.StaticPINWithSchedules{}
+		m.Enabled, m.AlwaysActive = p.Enabled, p.AlwaysActive
+		for _, s := range p.Schedules {
+			m.Schedules = append(m.Schedules, models.StaticPINSchedule{DayOfWeek: s.DayOfWeek, StartTime: s.StartTime, EndTime: s.EndTime})
+		}
+		p.ActiveNow = pin.NewScheduleEvaluator().IsStaticPINActive(m, time.Now()) && !p.Deleting
+	}
 
 	if rows, err := db.QueryContext(ctx, `
 		SELECT spl.lock_id, COALESCE(ml.name, spl.lock_id), spl.slot_number, spl.sync_status,
-		       CAST(spl.last_synced_at AS TEXT), spl.last_error, spl.removing
+		       CAST(spl.last_synced_at AS TEXT), spl.last_error, spl.removing, spl.mismatch
 		FROM static_pin_locks spl
 		LEFT JOIN managed_locks ml ON ml.id = spl.lock_id
 		WHERE spl.static_pin_id = ?
@@ -94,8 +110,11 @@ func loadStaticPinDetails(ctx context.Context, db *storage.DB, sync StaticPINSyn
 	`, p.ID); err == nil {
 		for rows.Next() {
 			var l StaticPinLockInfo
-			var last, lastErr sql.NullString
-			if rows.Scan(&l.LockID, &l.LockName, &l.SlotNumber, &l.SyncStatus, &last, &lastErr, &l.Removing) == nil {
+			var last, lastErr, mismatch sql.NullString
+			if rows.Scan(&l.LockID, &l.LockName, &l.SlotNumber, &l.SyncStatus, &last, &lastErr, &l.Removing, &mismatch) == nil {
+				if mismatch.Valid {
+					l.Mismatch = &mismatch.String
+				}
 				if last.Valid {
 					l.LastSyncedAt = &last.String
 				}
@@ -120,14 +139,50 @@ func loadStaticPinDetails(ctx context.Context, db *storage.DB, sync StaticPINSyn
 // given locks by another static PIN or by a guest PIN, or if code is already
 // programmed in another slot of one of those locks (Schlage and other locks
 // silently reject a duplicate code).
-func checkSlotConflicts(ctx context.Context, db *storage.DB, pinID string, slot int, code string, lockIDs []string) (string, error) {
-	for _, lockID := range lockIDs {
+func checkSlotConflicts(ctx context.Context, db *storage.DB, pinID string, code string, targets []lockSlot) (string, error) {
+	policy, err := storage.LoadGuestPolicy(ctx, db)
+	if err != nil {
+		return "", err
+	}
+	for _, ls := range targets {
+		if e, ok := policy.Locks[ls.LockID]; ok && !e.Static {
+			var name string
+			_ = db.QueryRowContext(ctx, `SELECT name FROM managed_locks WHERE id = ?`, ls.LockID).Scan(&name)
+			return fmt.Sprintf("%s: %s", name, e.Reason), nil
+		}
+		lockID, slot := ls.LockID, ls.Slot
 		var lockName string
-		if err := db.QueryRowContext(ctx, `SELECT name FROM managed_locks WHERE id = ?`, lockID).Scan(&lockName); err != nil {
+		var total int
+		if err := db.QueryRowContext(ctx, `SELECT name, total_slots FROM managed_locks WHERE id = ?`, lockID).Scan(&lockName, &total); err != nil {
 			if err == sql.ErrNoRows {
 				return fmt.Sprintf("Lock %s does not exist", lockID), nil
 			}
 			return "", err
+		}
+		if slot < 1 || slot > total {
+			return fmt.Sprintf("%s has slots 1-%d", lockName, total), nil
+		}
+		if msg := storage.PinLengthCheck(ctx, db, lockID, code); msg != "" {
+			return msg, nil
+		}
+		var already, clearing int
+		_ = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM static_pin_locks WHERE static_pin_id = ? AND lock_id = ? AND slot_number = ?`, pinID, lockID, slot).Scan(&already)
+		if already == 0 {
+			// A new slot for this PIN must not be in the guest range.
+			if gs, ge, ok := storage.LoadGuestRange(ctx, db).For(total); ok && slot >= gs && slot <= ge {
+				return fmt.Sprintf("Slot %d on %s is in the guest range (%d-%d); pick a slot outside it", slot, lockName, gs, ge), nil
+			}
+			_ = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM lock_slot_clears WHERE lock_id = ? AND slot_number = ?`, lockID, slot).Scan(&clearing)
+			if clearing > 0 {
+				return fmt.Sprintf("Slot %d on %s is still being cleared; try again once that finishes", slot, lockName), nil
+			}
+		}
+		var reserved int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM lock_slot_reservations WHERE lock_id = ? AND slot_number = ?`, lockID, slot).Scan(&reserved); err != nil {
+			return "", err
+		}
+		if reserved > 0 {
+			return fmt.Sprintf("Slot %d on %s is reserved on the slot map", slot, lockName), nil
 		}
 
 		var other string
@@ -184,6 +239,29 @@ func checkSlotConflicts(ctx context.Context, db *storage.DB, pinID string, slot 
 		}
 	}
 	return "", nil
+}
+
+// lockSlot is one lock a static PIN is assigned to, and its slot there.
+type lockSlot struct {
+	LockID string `json:"lock_id"`
+	Slot   int    `json:"slot_number"`
+}
+
+func dedupeLockSlots(in []lockSlot, defaultSlot int) []lockSlot {
+	seen := map[string]bool{}
+	out := []lockSlot{}
+	for _, ls := range in {
+		ls.LockID = strings.TrimSpace(ls.LockID)
+		if ls.LockID == "" || seen[ls.LockID] {
+			continue
+		}
+		if ls.Slot <= 0 {
+			ls.Slot = defaultSlot
+		}
+		seen[ls.LockID] = true
+		out = append(out, ls)
+	}
+	return out
 }
 
 func allLockIDs(ctx context.Context, db *storage.DB) ([]string, error) {
@@ -272,6 +350,7 @@ func CreateStaticPin(db *storage.DB, hub *websocket.Hub, sync StaticPINSync) htt
 			SlotNumber   int           `json:"slot_number"`
 			Schedules    []PinSchedule `json:"schedules"`
 			LockIDs      *[]string     `json:"lock_ids"`
+			Locks        *[]lockSlot   `json:"locks"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			middleware.WriteError(w, http.StatusBadRequest, middleware.ErrBadRequest, "Invalid request body")
@@ -284,7 +363,7 @@ func CreateStaticPin(db *storage.DB, hub *websocket.Hub, sync StaticPINSync) htt
 			return
 		}
 		if !pinCodeRe.MatchString(req.PinCode) {
-			middleware.WriteError(w, http.StatusBadRequest, middleware.ErrValidation, "PIN code must be 4-8 digits")
+			middleware.WriteError(w, http.StatusBadRequest, middleware.ErrValidation, "PIN code must be 4-8 digits (and the length each lock is set to)")
 			return
 		}
 		if msg := validateSchedules(req.Schedules); msg != "" {
@@ -299,16 +378,23 @@ func CreateStaticPin(db *storage.DB, hub *websocket.Hub, sync StaticPINSync) htt
 			enabled = *req.Enabled
 		}
 
-		var lockIDs []string
-		if req.LockIDs == nil {
+		var targets []lockSlot
+		switch {
+		case req.Locks != nil:
+			targets = dedupeLockSlots(*req.Locks, req.SlotNumber)
+		case req.LockIDs != nil:
+			for _, l := range dedupe(*req.LockIDs) {
+				targets = append(targets, lockSlot{LockID: l, Slot: req.SlotNumber})
+			}
+		default:
 			ids, err := allLockIDs(ctx, db)
 			if err != nil {
 				middleware.WriteError(w, http.StatusInternalServerError, middleware.ErrInternalError, "Failed to list locks")
 				return
 			}
-			lockIDs = ids
-		} else {
-			lockIDs = dedupe(*req.LockIDs)
+			for _, l := range ids {
+				targets = append(targets, lockSlot{LockID: l, Slot: req.SlotNumber})
+			}
 		}
 
 		var existingCount int
@@ -320,7 +406,7 @@ func CreateStaticPin(db *storage.DB, hub *websocket.Hub, sync StaticPINSync) htt
 		}
 
 		id := storage.GenerateID()
-		if msg, err := checkSlotConflicts(ctx, db, id, req.SlotNumber, req.PinCode, lockIDs); err != nil {
+		if msg, err := checkSlotConflicts(ctx, db, id, req.PinCode, targets); err != nil {
 			middleware.WriteError(w, http.StatusInternalServerError, middleware.ErrInternalError, "Failed to check slot conflicts")
 			return
 		} else if msg != "" {
@@ -351,11 +437,11 @@ func CreateStaticPin(db *storage.DB, hub *websocket.Hub, sync StaticPINSync) htt
 				return
 			}
 		}
-		for _, lockID := range lockIDs {
+		for _, t := range targets {
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO static_pin_locks (static_pin_id, lock_id, slot_number, sync_status)
 				VALUES (?, ?, ?, 'pending')
-			`, id, lockID, req.SlotNumber); err != nil {
+			`, id, t.LockID, t.Slot); err != nil {
 				middleware.WriteError(w, http.StatusInternalServerError, middleware.ErrInternalError, "Failed to assign lock")
 				return
 			}
@@ -416,6 +502,7 @@ func UpdateStaticPin(db *storage.DB, hub *websocket.Hub, sync StaticPINSync) htt
 			SlotNumber   *int          `json:"slot_number"`
 			Schedules    []PinSchedule `json:"schedules"`
 			LockIDs      *[]string     `json:"lock_ids"`
+			Locks        *[]lockSlot   `json:"locks"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			middleware.WriteError(w, http.StatusBadRequest, middleware.ErrBadRequest, "Invalid request body")
@@ -454,7 +541,7 @@ func UpdateStaticPin(db *storage.DB, hub *websocket.Hub, sync StaticPINSync) htt
 			}
 		}
 		if req.PinCode != nil && !pinCodeRe.MatchString(*req.PinCode) {
-			middleware.WriteError(w, http.StatusBadRequest, middleware.ErrValidation, "PIN code must be 4-8 digits")
+			middleware.WriteError(w, http.StatusBadRequest, middleware.ErrValidation, "PIN code must be 4-8 digits (and the length each lock is set to)")
 			return
 		}
 		if msg := validateSchedules(req.Schedules); msg != "" {
@@ -474,27 +561,42 @@ func UpdateStaticPin(db *storage.DB, hub *websocket.Hub, sync StaticPINSync) htt
 			}
 		}
 
-		// Current assignments, and the target set after this update.
-		current := map[string]bool{}
-		if rows, err := db.QueryContext(ctx, `SELECT lock_id FROM static_pin_locks WHERE static_pin_id = ?`, id); err == nil {
+		// Current assignments (lock -> slot), and the target set after this update.
+		current := map[string]int{}
+		if rows, err := db.QueryContext(ctx, `SELECT lock_id, slot_number FROM static_pin_locks WHERE static_pin_id = ?`, id); err == nil {
 			for rows.Next() {
 				var l string
-				if rows.Scan(&l) == nil {
-					current[l] = true
+				var sl int
+				if rows.Scan(&l, &sl) == nil {
+					current[l] = sl
 				}
 			}
 			rows.Close()
 		}
-		target := make([]string, 0, len(current))
-		if req.LockIDs != nil {
-			target = dedupe(*req.LockIDs)
-		} else {
+		slotFor := func(lockID string) int {
+			if req.SlotNumber != nil {
+				return newSlot
+			}
+			if sl, ok := current[lockID]; ok {
+				return sl
+			}
+			return newSlot
+		}
+		var target []lockSlot
+		switch {
+		case req.Locks != nil:
+			target = dedupeLockSlots(*req.Locks, newSlot)
+		case req.LockIDs != nil:
+			for _, l := range dedupe(*req.LockIDs) {
+				target = append(target, lockSlot{LockID: l, Slot: slotFor(l)})
+			}
+		default:
 			for l := range current {
-				target = append(target, l)
+				target = append(target, lockSlot{LockID: l, Slot: slotFor(l)})
 			}
 		}
 
-		if msg, err := checkSlotConflicts(ctx, db, id, newSlot, newCode, target); err != nil {
+		if msg, err := checkSlotConflicts(ctx, db, id, newCode, target); err != nil {
 			middleware.WriteError(w, http.StatusInternalServerError, middleware.ErrInternalError, "Failed to check slot conflicts")
 			return
 		} else if msg != "" {
@@ -503,8 +605,8 @@ func UpdateStaticPin(db *storage.DB, hub *websocket.Hub, sync StaticPINSync) htt
 		}
 
 		targetSet := map[string]bool{}
-		for _, l := range target {
-			targetSet[l] = true
+		for _, t := range target {
+			targetSet[t.LockID] = true
 		}
 		var removed []string
 		for l := range current {
@@ -512,6 +614,7 @@ func UpdateStaticPin(db *storage.DB, hub *websocket.Hub, sync StaticPINSync) htt
 				removed = append(removed, l)
 			}
 		}
+
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			middleware.WriteError(w, http.StatusInternalServerError, middleware.ErrInternalError, "Failed to update static PIN")
@@ -568,13 +671,14 @@ func UpdateStaticPin(db *storage.DB, hub *websocket.Hub, sync StaticPINSync) htt
 				return
 			}
 		}
-		for _, l := range target {
-			if current[l] {
+		for _, t := range target {
+			l := t.LockID
+			if _, ok := current[l]; ok {
 				// Existing assignment: move slot if needed; applied_state keeps the
 				// old slot so the scheduler clears it.
 				if _, err := tx.ExecContext(ctx, `
 					UPDATE static_pin_locks SET slot_number = ?, removing = 0 WHERE static_pin_id = ? AND lock_id = ?
-				`, newSlot, id, l); err != nil {
+				`, t.Slot, id, l); err != nil {
 					middleware.WriteError(w, http.StatusInternalServerError, middleware.ErrInternalError, "Failed to update lock assignments")
 					return
 				}
@@ -583,7 +687,7 @@ func UpdateStaticPin(db *storage.DB, hub *websocket.Hub, sync StaticPINSync) htt
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO static_pin_locks (static_pin_id, lock_id, slot_number, sync_status)
 				VALUES (?, ?, ?, 'pending')
-			`, id, l, newSlot); err != nil {
+			`, id, l, t.Slot); err != nil {
 				middleware.WriteError(w, http.StatusInternalServerError, middleware.ErrInternalError, "Failed to update lock assignments")
 				return
 			}

@@ -15,9 +15,12 @@ import (
 	"time"
 
 	"github.com/guest-lock-manager/backend/internal/api"
+	"github.com/guest-lock-manager/backend/internal/auth"
 	"github.com/guest-lock-manager/backend/internal/calendar"
 	"github.com/guest-lock-manager/backend/internal/lock"
+	"github.com/guest-lock-manager/backend/internal/notify"
 	"github.com/guest-lock-manager/backend/internal/pin"
+	"github.com/guest-lock-manager/backend/internal/slotmap"
 	"github.com/guest-lock-manager/backend/internal/storage"
 	"github.com/guest-lock-manager/backend/internal/websocket"
 )
@@ -131,8 +134,6 @@ func main() {
 	// TODO: Load these from settings table
 	checkinTime := "15:00"
 	checkoutTime := "11:00"
-	minPIN := 4
-	maxPIN := 6
 	batchWindowSeconds := 30
 	defaultSyncIntervalMin := 15
 
@@ -143,11 +144,11 @@ func main() {
 		guestPINRepo,
 		lockRepo,
 		checkinTime, checkoutTime,
-		minPIN, maxPIN,
 	)
 
 	// Initialize lock manager
 	lockManager := lock.NewManager(db, lockRepo, guestPINRepo, batchWindowSeconds)
+	syncService.SetSlotChecker(lockManager)
 
 	// Initialize schedulers
 	calendarScheduler := calendar.NewScheduler(
@@ -173,7 +174,40 @@ func main() {
 	}
 
 	// Initialize HTTP router with services
-	router := api.NewRouterWithServices(db, hub, *staticDir, syncService, calendarScheduler, staticPINScheduler)
+	// Live lock status (battery, alarms, activity) from Z-Wave JS events.
+	lockMonitor := lock.NewMonitor(lockManager, db)
+	go lockMonitor.Run(context.Background())
+
+	// Keep each lock's slot count and PIN length current from the Z-Wave JS
+	// cache (no radio traffic): at startup and hourly.
+	slotMap := slotmap.New(db, lockManager, staticPINScheduler)
+
+	// Home Assistant notifications when codes go on/off locks (no codes in messages).
+	notifier := notify.New(db, lockManager)
+	syncService.SetOnChange(guestPINScheduler.Trigger)
+	guestPINScheduler.SetAssigner(syncService.AssignUpcoming)
+	syncService.SetNotifyFailure(func(title, msg string) { notifier.Send(title, msg, notify.EventFailure) })
+	syncService.SetNotify(func(title, msg string) { notifier.Send(title, msg, notify.EventGuest) })
+	lockManager.SetNotifier(notifier)
+	staticPINScheduler.SetNotifier(notifier)
+	slotMap.SetNotifier(notifier)
+	go func() {
+		for {
+			if err := slotMap.Refresh(context.Background()); err != nil {
+				log.Printf("Refreshing lock info: %v", err)
+			}
+			time.Sleep(time.Hour)
+		}
+	}()
+	// Finish slot clears the user applied (also after a restart).
+	go func() {
+		for {
+			slotMap.ProcessClears(context.Background())
+			time.Sleep(time.Minute)
+		}
+	}()
+
+	router := api.NewRouterWithServices(db, hub, *staticDir, syncService, calendarScheduler, staticPINScheduler, slotMap, lockMonitor, notifier, auth.NewStore(db))
 
 	// Create HTTP server
 	server := &http.Server{

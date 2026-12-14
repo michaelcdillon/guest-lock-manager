@@ -120,6 +120,3 @@ func incrementPIN(pin string, increment int) string {
 	// Format back to string with same length
 	return fmt.Sprintf("%0*d", len(pin), num%pow10(len(pin)))
 }
-
-
-

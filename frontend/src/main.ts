@@ -13,7 +13,9 @@ import { Dashboard } from './components/dashboard';
 import { CalendarList } from './components/calendar-list';
 import { LockList } from './components/lock-list';
 import { StaticPinList } from './components/static-pin-list';
+import { GuestList } from './components/guest-list';
 import { Settings } from './components/settings';
+import { SlotMapPage } from './components/slot-map';
 import { Notifications, type NotificationPayload } from './components/notifications';
 import { initializePageHandlers, initializePageListeners } from './services/page-handlers';
 
@@ -21,8 +23,10 @@ import { initializePageHandlers, initializePageListeners } from './services/page
 const pages: Record<string, () => Promise<string>> = {
   dashboard: Dashboard,
   calendars: CalendarList,
+  guests: GuestList,
   locks: LockList,
   'static-pins': StaticPinList,
+  'slot-map': SlotMapPage,
   settings: Settings,
 };
 
@@ -46,8 +50,10 @@ async function navigateTo(pageName: string): Promise<void> {
   `;
 
   // Update navigation active state
+  // Sub-pages highlight their parent tab.
+  const navPage = ({ 'slot-map': 'locks' } as Record<string, string>)[pageName] ?? pageName;
   document.querySelectorAll('.nav-link').forEach(link => {
-    link.classList.toggle('active', link.getAttribute('data-page') === pageName);
+    link.classList.toggle('active', link.getAttribute('data-page') === navPage);
   });
 
   // Load page content
@@ -110,15 +116,15 @@ async function init(): Promise<void> {
   initializePageHandlers();
 
   // Set up navigation handlers
-  document.querySelectorAll('[data-page]').forEach(link => {
-    link.addEventListener('click', (e) => {
-      e.preventDefault();
-      const pageName = (e.currentTarget as HTMLElement).getAttribute('data-page');
-      if (pageName) {
-        navigateTo(pageName);
-        history.pushState({ page: pageName }, '', `#${pageName}`);
-      }
-    });
+  // Delegated, so links and buttons inside page content (e.g. the Locks
+  // page's "Lock PIN Management" button) navigate too.
+  document.addEventListener('click', (e) => {
+    const link = (e.target as HTMLElement).closest<HTMLElement>('[data-page]');
+    const pageName = link?.getAttribute('data-page');
+    if (!link || !pageName) return;
+    e.preventDefault();
+    navigateTo(pageName);
+    history.pushState({ page: pageName }, '', `#${pageName}`);
   });
 
   // Handle browser back/forward

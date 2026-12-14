@@ -29,12 +29,14 @@ func (r *GuestPINRepository) Create(ctx context.Context, pin *models.GuestPIN) e
 	_, err := r.DB().ExecContext(ctx, `
 		INSERT INTO guest_pins (
 			id, calendar_id, event_uid, event_summary, pin_code, generation_method,
-			custom_pin, valid_from, valid_until, status, regeneration_eligible, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			custom_pin, valid_from, valid_until, status, regeneration_eligible, created_at, updated_at,
+			checkin_date, checkout_date, early_checkin, late_checkout, cancelled
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		pin.ID, pin.CalendarID, pin.EventUID, pin.EventSummary, pin.PINCode,
-		pin.GenerationMethod, pin.CustomPIN, pin.ValidFrom, pin.ValidUntil,
+		pin.GenerationMethod, pin.CustomPIN, pin.ValidFrom.UTC(), pin.ValidUntil.UTC(),
 		pin.Status, pin.RegenerationEligible, pin.CreatedAt, pin.UpdatedAt,
+		pin.CheckinDate, pin.CheckoutDate, pin.EarlyCheckin, pin.LateCheckout, pin.Cancelled,
 	)
 
 	if err != nil {
@@ -50,12 +52,14 @@ func (r *GuestPINRepository) GetByID(ctx context.Context, id string) (*models.Gu
 
 	err := r.DB().QueryRowContext(ctx, `
 		SELECT id, calendar_id, event_uid, event_summary, pin_code, generation_method,
-		       custom_pin, valid_from, valid_until, status, regeneration_eligible, created_at, updated_at
+		       custom_pin, valid_from, valid_until, status, regeneration_eligible, created_at, updated_at,
+		       COALESCE(checkin_date, ''), COALESCE(checkout_date, ''), early_checkin, late_checkout, cancelled
 		FROM guest_pins WHERE id = ?
 	`, id).Scan(
 		&pin.ID, &pin.CalendarID, &pin.EventUID, &pin.EventSummary, &pin.PINCode,
 		&pin.GenerationMethod, &pin.CustomPIN, &pin.ValidFrom, &pin.ValidUntil,
 		&pin.Status, &pin.RegenerationEligible, &pin.CreatedAt, &pin.UpdatedAt,
+		&pin.CheckinDate, &pin.CheckoutDate, &pin.EarlyCheckin, &pin.LateCheckout, &pin.Cancelled,
 	)
 
 	if err == sql.ErrNoRows {
@@ -74,12 +78,14 @@ func (r *GuestPINRepository) GetByEventUID(ctx context.Context, calendarID, even
 
 	err := r.DB().QueryRowContext(ctx, `
 		SELECT id, calendar_id, event_uid, event_summary, pin_code, generation_method,
-		       custom_pin, valid_from, valid_until, status, regeneration_eligible, created_at, updated_at
+		       custom_pin, valid_from, valid_until, status, regeneration_eligible, created_at, updated_at,
+		       COALESCE(checkin_date, ''), COALESCE(checkout_date, ''), early_checkin, late_checkout, cancelled
 		FROM guest_pins WHERE calendar_id = ? AND event_uid = ?
 	`, calendarID, eventUID).Scan(
 		&pin.ID, &pin.CalendarID, &pin.EventUID, &pin.EventSummary, &pin.PINCode,
 		&pin.GenerationMethod, &pin.CustomPIN, &pin.ValidFrom, &pin.ValidUntil,
 		&pin.Status, &pin.RegenerationEligible, &pin.CreatedAt, &pin.UpdatedAt,
+		&pin.CheckinDate, &pin.CheckoutDate, &pin.EarlyCheckin, &pin.LateCheckout, &pin.Cancelled,
 	)
 
 	if err == sql.ErrNoRows {
@@ -96,7 +102,8 @@ func (r *GuestPINRepository) GetByEventUID(ctx context.Context, calendarID, even
 func (r *GuestPINRepository) ListByCalendar(ctx context.Context, calendarID string) ([]models.GuestPIN, error) {
 	rows, err := r.DB().QueryContext(ctx, `
 		SELECT id, calendar_id, event_uid, event_summary, pin_code, generation_method,
-		       custom_pin, valid_from, valid_until, status, regeneration_eligible, created_at, updated_at
+		       custom_pin, valid_from, valid_until, status, regeneration_eligible, created_at, updated_at,
+		       COALESCE(checkin_date, ''), COALESCE(checkout_date, ''), early_checkin, late_checkout, cancelled
 		FROM guest_pins
 		WHERE calendar_id = ?
 		ORDER BY valid_from DESC
@@ -113,7 +120,8 @@ func (r *GuestPINRepository) ListByCalendar(ctx context.Context, calendarID stri
 func (r *GuestPINRepository) ListByStatus(ctx context.Context, status string) ([]models.GuestPIN, error) {
 	rows, err := r.DB().QueryContext(ctx, `
 		SELECT id, calendar_id, event_uid, event_summary, pin_code, generation_method,
-		       custom_pin, valid_from, valid_until, status, regeneration_eligible, created_at, updated_at
+		       custom_pin, valid_from, valid_until, status, regeneration_eligible, created_at, updated_at,
+		       COALESCE(checkin_date, ''), COALESCE(checkout_date, ''), early_checkin, late_checkout, cancelled
 		FROM guest_pins
 		WHERE status = ?
 		ORDER BY valid_from DESC
@@ -130,7 +138,8 @@ func (r *GuestPINRepository) ListByStatus(ctx context.Context, status string) ([
 func (r *GuestPINRepository) ListActive(ctx context.Context) ([]models.GuestPIN, error) {
 	rows, err := r.DB().QueryContext(ctx, `
 		SELECT id, calendar_id, event_uid, event_summary, pin_code, generation_method,
-		       custom_pin, valid_from, valid_until, status, regeneration_eligible, created_at, updated_at
+		       custom_pin, valid_from, valid_until, status, regeneration_eligible, created_at, updated_at,
+		       COALESCE(checkin_date, ''), COALESCE(checkout_date, ''), early_checkin, late_checkout, cancelled
 		FROM guest_pins
 		WHERE status = 'active'
 		ORDER BY valid_from DESC
@@ -147,7 +156,8 @@ func (r *GuestPINRepository) ListActive(ctx context.Context) ([]models.GuestPIN,
 func (r *GuestPINRepository) ListPendingActivation(ctx context.Context) ([]models.GuestPIN, error) {
 	rows, err := r.DB().QueryContext(ctx, `
 		SELECT id, calendar_id, event_uid, event_summary, pin_code, generation_method,
-		       custom_pin, valid_from, valid_until, status, regeneration_eligible, created_at, updated_at
+		       custom_pin, valid_from, valid_until, status, regeneration_eligible, created_at, updated_at,
+		       COALESCE(checkin_date, ''), COALESCE(checkout_date, ''), early_checkin, late_checkout, cancelled
 		FROM guest_pins
 		WHERE status = 'pending' AND valid_from <= datetime('now')
 		ORDER BY valid_from
@@ -164,7 +174,8 @@ func (r *GuestPINRepository) ListPendingActivation(ctx context.Context) ([]model
 func (r *GuestPINRepository) ListExpired(ctx context.Context) ([]models.GuestPIN, error) {
 	rows, err := r.DB().QueryContext(ctx, `
 		SELECT id, calendar_id, event_uid, event_summary, pin_code, generation_method,
-		       custom_pin, valid_from, valid_until, status, regeneration_eligible, created_at, updated_at
+		       custom_pin, valid_from, valid_until, status, regeneration_eligible, created_at, updated_at,
+		       COALESCE(checkin_date, ''), COALESCE(checkout_date, ''), early_checkin, late_checkout, cancelled
 		FROM guest_pins
 		WHERE status = 'active' AND valid_until <= datetime('now')
 		ORDER BY valid_until
@@ -185,6 +196,7 @@ func (r *GuestPINRepository) scanPINs(rows *sql.Rows) ([]models.GuestPIN, error)
 			&pin.ID, &pin.CalendarID, &pin.EventUID, &pin.EventSummary, &pin.PINCode,
 			&pin.GenerationMethod, &pin.CustomPIN, &pin.ValidFrom, &pin.ValidUntil,
 			&pin.Status, &pin.RegenerationEligible, &pin.CreatedAt, &pin.UpdatedAt,
+			&pin.CheckinDate, &pin.CheckoutDate, &pin.EarlyCheckin, &pin.LateCheckout, &pin.Cancelled,
 		); err != nil {
 			return nil, fmt.Errorf("scanning guest PIN: %w", err)
 		}
@@ -200,12 +212,13 @@ func (r *GuestPINRepository) Update(ctx context.Context, pin *models.GuestPIN) e
 	result, err := r.DB().ExecContext(ctx, `
 		UPDATE guest_pins SET
 			event_summary = ?, pin_code = ?, generation_method = ?, custom_pin = ?,
-			valid_from = ?, valid_until = ?, status = ?, regeneration_eligible = ?, updated_at = ?
+			valid_from = ?, valid_until = ?, status = ?, regeneration_eligible = ?, updated_at = ?,
+			checkin_date = ?, checkout_date = ?, early_checkin = ?, late_checkout = ?, cancelled = ?
 		WHERE id = ?
 	`,
 		pin.EventSummary, pin.PINCode, pin.GenerationMethod, pin.CustomPIN,
-		pin.ValidFrom, pin.ValidUntil, pin.Status, pin.RegenerationEligible,
-		pin.UpdatedAt, pin.ID,
+		pin.ValidFrom.UTC(), pin.ValidUntil.UTC(), pin.Status, pin.RegenerationEligible,
+		pin.UpdatedAt, pin.CheckinDate, pin.CheckoutDate, pin.EarlyCheckin, pin.LateCheckout, pin.Cancelled, pin.ID,
 	)
 
 	if err != nil {
@@ -261,7 +274,8 @@ func (r *GuestPINRepository) DeleteByCalendar(ctx context.Context, calendarID st
 func (r *GuestPINRepository) FindConflicts(ctx context.Context, pinCode string, validFrom, validUntil string, excludeID string) ([]models.GuestPIN, error) {
 	rows, err := r.DB().QueryContext(ctx, `
 		SELECT id, calendar_id, event_uid, event_summary, pin_code, generation_method,
-		       custom_pin, valid_from, valid_until, status, regeneration_eligible, created_at, updated_at
+		       custom_pin, valid_from, valid_until, status, regeneration_eligible, created_at, updated_at,
+		       COALESCE(checkin_date, ''), COALESCE(checkout_date, ''), early_checkin, late_checkout, cancelled
 		FROM guest_pins
 		WHERE pin_code = ?
 		  AND id != ?
@@ -330,6 +344,3 @@ func (r *GuestPINRepository) GetLockAssignments(ctx context.Context, guestPINID 
 
 	return assignments, rows.Err()
 }
-
-
-

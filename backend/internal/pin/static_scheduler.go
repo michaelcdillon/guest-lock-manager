@@ -2,6 +2,7 @@ package pin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strconv"
@@ -30,12 +31,16 @@ type StaticPINScheduler struct {
 	lockManager   *lock.Manager
 	evaluator     *ScheduleEvaluator
 	broadcaster   *websocket.EventBroadcaster
+	notifier      lock.PINNotifier
 
 	reconcileMu sync.Mutex
 	inflightMu  sync.Mutex
-	inflight    map[string]string // pinID|lockID -> desired state queued but not yet written
-	phases      map[string]Phase  // pinID|lockID -> where a queued write is
-	lastActive  map[string]bool   // pinID -> active at last reconcile (for broadcasts)
+	inflight    map[string]string                    // pinID|lockID -> desired state queued but not yet written
+	phases      map[string]Phase                     // pinID|lockID -> where a queued write is
+	blocked     map[string]string                    // pinID|lockID -> desired state found blocked (skip re-checks)
+	slotCache   map[string]map[int]lock.UserCodeSlot // per reconcile run
+	slotCacheOK map[string]bool
+	lastActive  map[string]bool // pinID -> active at last reconcile (for broadcasts)
 }
 
 // NewStaticPINScheduler creates a new static PIN scheduler.
@@ -57,6 +62,7 @@ func NewStaticPINScheduler(
 		broadcaster:   broadcaster,
 		inflight:      make(map[string]string),
 		phases:        make(map[string]Phase),
+		blocked:       make(map[string]string),
 		lastActive:    make(map[string]bool),
 	}
 }
@@ -85,7 +91,14 @@ func (s *StaticPINScheduler) Stop() {
 }
 
 // ForceEvaluate triggers an immediate reconcile, e.g. after an API change.
+// Blocked assignments are checked against the lock again.
+// SetNotifier sets who is told when static PINs are added, removed or fail.
+func (s *StaticPINScheduler) SetNotifier(n lock.PINNotifier) { s.notifier = n }
+
 func (s *StaticPINScheduler) ForceEvaluate() {
+	s.inflightMu.Lock()
+	s.blocked = make(map[string]string)
+	s.inflightMu.Unlock()
 	go s.reconcile()
 }
 
@@ -144,6 +157,9 @@ func (s *StaticPINScheduler) reconcile() {
 		return
 	}
 
+	s.slotCache = map[string]map[int]lock.UserCodeSlot{}
+	s.slotCacheOK = map[string]bool{}
+
 	now := time.Now()
 	for i := range pins {
 		pin := &pins[i]
@@ -192,6 +208,10 @@ func (s *StaticPINScheduler) reconcileAssignment(ctx context.Context, pin *model
 	if a.AppliedState == want {
 		return
 	}
+	// A refresh found the lock disagrees; wait for the user's re-write.
+	if a.Mismatch != nil && !removal {
+		return
+	}
 	// Never written and should be absent: assume the slot is empty rather
 	// than waking the lock to clear it.
 	if a.AppliedState == "" && !active {
@@ -200,18 +220,51 @@ func (s *StaticPINScheduler) reconcileAssignment(ctx context.Context, pin *model
 	}
 
 	s.inflightMu.Lock()
-	if s.inflight[key] == want {
-		s.inflightMu.Unlock()
+	sameInFlight := s.inflight[key] == want
+	wasBlocked := s.blocked[key] == want
+	s.inflightMu.Unlock()
+	if sameInFlight || (active && wasBlocked) {
 		return
 	}
+
+	clearOldSlot := func() {
+		if op, oldSlot := parseState(a.AppliedState); op == "set" && oldSlot != a.SlotNumber {
+			log.Printf("Static PIN %q: slot moved %d -> %d on lock %s; clearing old slot", pin.Name, oldSlot, a.SlotNumber, a.LockID)
+			s.lockManager.Queue(lock.PINOperation{LockID: a.LockID, SlotNumber: oldSlot, Operation: "clear"})
+		}
+	}
+
+	// Before writing a code into a slot we haven't written, make sure the slot
+	// is empty, already holds this code, or the user allowed an overwrite.
+	if active {
+		switch verdict, reason := s.checkSlot(ctx, a, pin.PINCode); verdict {
+		case slotAlreadySet:
+			log.Printf("Static PIN %q: lock %s slot %d already holds this code; recorded without writing", pin.Name, a.LockID, a.SlotNumber)
+			clearOldSlot()
+			_ = s.staticPINRepo.MarkApplied(ctx, pin.ID, a.LockID, want)
+			return
+		case slotWait:
+			log.Printf("Static PIN %q: waiting to write lock %s slot %d: %s", pin.Name, a.LockID, a.SlotNumber, reason)
+			return
+		case slotBlocked:
+			s.inflightMu.Lock()
+			s.blocked[key] = want
+			s.inflightMu.Unlock()
+			log.Printf("Static PIN %q: not writing lock %s slot %d: %s", pin.Name, a.LockID, a.SlotNumber, reason)
+			_ = s.staticPINRepo.MarkFailed(ctx, pin.ID, a.LockID, "blocked: "+reason)
+			if s.notifier != nil {
+				s.notifier.PINResult("static", pin.ID, a.LockID, "set", errors.New("not written: "+reason))
+			}
+			return
+		}
+	}
+
+	s.inflightMu.Lock()
 	s.inflight[key] = want
 	s.inflightMu.Unlock()
 
 	// If the PIN moved slots, clear the code from the old slot first.
-	if op, oldSlot := parseState(a.AppliedState); op == "set" && oldSlot != a.SlotNumber {
-		log.Printf("Static PIN %q: slot moved %d -> %d on lock %s; clearing old slot", pin.Name, oldSlot, a.SlotNumber, a.LockID)
-		s.lockManager.Queue(lock.PINOperation{LockID: a.LockID, SlotNumber: oldSlot, Operation: "clear"})
-	}
+	clearOldSlot()
 
 	op := lock.PINOperation{LockID: a.LockID, SlotNumber: a.SlotNumber, Operation: "clear"}
 	if active {
@@ -220,11 +273,17 @@ func (s *StaticPINScheduler) reconcileAssignment(ctx context.Context, pin *model
 	}
 	pinID, lockID, name := pin.ID, a.LockID, pin.Name
 	opName := op.Operation
+	firstWrite := a.AppliedState == "" // added (not a schedule on/off)
 	s.setPhase(key, &Phase{State: "queued", Op: opName, Since: time.Now()})
 	op.Started = func() {
 		s.setPhase(key, &Phase{State: "writing", Op: opName, Since: time.Now()})
 	}
 	op.Done = func(err error) {
+		// Notify when the PIN is first put on a lock, when it's removed
+		// (deleted/unassigned), and on failures; not on schedule on/off.
+		if s.notifier != nil && (err != nil || (opName == "set" && firstWrite) || (opName == "clear" && removal)) {
+			s.notifier.PINResult("static", pinID, lockID, opName, err)
+		}
 		s.inflightMu.Lock()
 		if s.inflight[key] == want {
 			delete(s.inflight, key)
@@ -254,6 +313,68 @@ func (s *StaticPINScheduler) reconcileAssignment(ctx context.Context, pin *model
 	s.lockManager.Queue(op)
 }
 
+type slotVerdict int
+
+const (
+	slotFree slotVerdict = iota
+	slotAlreadySet
+	slotBlocked
+	slotWait // can't check right now (lock being interviewed); retry later
+)
+
+// checkSlot decides whether a set may be written into an assignment's slot.
+func (s *StaticPINScheduler) checkSlot(ctx context.Context, a models.StaticPINLock, code string) (slotVerdict, string) {
+	if msg := s.staticPINRepo.PinLengthCheck(ctx, a.LockID, code); msg != "" {
+		return slotBlocked, msg
+	}
+	if s.staticPINRepo.IsReserved(ctx, a.LockID, a.SlotNumber) {
+		return slotBlocked, fmt.Sprintf("slot %d is reserved on the slot map", a.SlotNumber)
+	}
+	// Replacing our own code in the same slot (e.g. the PIN's code changed).
+	if op, slot := parseState(a.AppliedState); op == "set" && slot == a.SlotNumber {
+		return slotFree, ""
+	}
+	if a.OverwriteOK {
+		return slotFree, ""
+	}
+	if !s.slotCacheOK[a.LockID] {
+		if s.slotCache[a.LockID] == nil {
+			st, err := s.lockManager.UserCodeState(ctx, a.LockID)
+			if errors.Is(err, lock.ErrNodeNotReady) {
+				return slotWait, err.Error()
+			}
+			if err != nil {
+				// Not a lock we can read (e.g. not Z-Wave): write as before.
+				s.slotCache[a.LockID] = map[int]lock.UserCodeSlot{}
+				return slotFree, ""
+			}
+			s.slotCache[a.LockID] = st.Slots
+			s.slotCacheOK[a.LockID] = true
+		} else {
+			return slotFree, ""
+		}
+	}
+	sl, known := s.slotCache[a.LockID][a.SlotNumber]
+	if !known || sl.Status == nil {
+		read, ok, err := s.lockManager.ReadSlot(ctx, a.LockID, a.SlotNumber)
+		if err != nil || !ok {
+			return slotBlocked, fmt.Sprintf("couldn't read slot %d to check it's free; scan the lock on the slot map", a.SlotNumber)
+		}
+		sl = read
+		s.slotCache[a.LockID][a.SlotNumber] = read
+	}
+	switch {
+	case !sl.InUse():
+		return slotFree, ""
+	case sl.Code == code:
+		return slotAlreadySet, ""
+	case sl.Masked():
+		return slotBlocked, fmt.Sprintf("slot %d holds a code the lock hides; move the PIN, reserve the slot, or allow an overwrite on the slot map", a.SlotNumber)
+	default:
+		return slotBlocked, fmt.Sprintf("slot %d holds a code the add-on doesn't manage; import it, move the PIN, or allow an overwrite on the slot map", a.SlotNumber)
+	}
+}
+
 // verifyApplied compares what the database says was written with what
 // Z-Wave JS has cached for each lock (no radio traffic). Where the cache
 // shows the slot empty or holding another code, the applied state is reset
@@ -272,7 +393,7 @@ func (s *StaticPINScheduler) verifyApplied() {
 		}
 		for _, a := range assignments {
 			op, slot := parseState(a.AppliedState)
-			if op != "set" {
+			if op != "set" || a.Mismatch != nil {
 				continue
 			}
 			cache, ok := caches[a.LockID]

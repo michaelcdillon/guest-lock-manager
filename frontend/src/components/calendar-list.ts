@@ -4,7 +4,7 @@
  * Displays and manages calendar subscriptions.
  */
 
-import { api, type Calendar } from '../services/api';
+import { api, type Calendar, CODE_METHODS } from '../services/api';
 
 /**
  * Render the calendar list page.
@@ -82,6 +82,13 @@ export async function CalendarList(): Promise<string> {
                   </div>
                 </div>
                 <div class="mb-3">
+                  <label class="form-label" for="calendarCodeMethod">Guest codes</label>
+                  <select class="form-select" id="calendarCodeMethod">
+                    ${CODE_METHODS.map((m) => `<option value="${m.value}">${m.label}</option>`).join('')}
+                  </select>
+                  <div class="form-text">${CODE_METHODS[0].help} If a booking can't make one (no phone, or the code is taken), a random code is used.</div>
+                </div>
+                <div class="mb-3">
                   <label class="form-label" for="syncInterval">Sync Interval (minutes)</label>
                   <select class="form-select" id="syncInterval">
                     <option value="15">Every 15 minutes</option>
@@ -127,6 +134,15 @@ function renderCalendarCard(calendar: Calendar): string {
           <div class="mb-3">
             <small class="text-muted d-block">Sync Interval</small>
             <span>Every ${calendar.sync_interval_min} minutes</span>
+          </div>
+          <div class="mb-3">
+            <label class="small text-muted d-block" for="codeMethod-${calendar.id}">Guest codes</label>
+            <select class="form-select form-select-sm" id="codeMethod-${calendar.id}"
+                    onchange="setCalendarCodeMethod('${calendar.id}', this.value)">
+              ${CODE_METHODS.map((m) => `<option value="${m.value}" ${m.value === calendar.code_method ? 'selected' : ''}>${m.label}</option>`).join('')}
+            </select>
+            <div class="form-text">${CODE_METHODS.find((m) => m.value === calendar.code_method)?.help ?? ''}
+              Changing it gives new codes to bookings that haven't checked in; codes you set by hand stay.</div>
           </div>
           ${calendar.sync_error ? `
             <div class="alert alert-danger py-2 mb-3">

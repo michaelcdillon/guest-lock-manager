@@ -2,6 +2,7 @@
 package pin
 
 import (
+	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"regexp"
@@ -60,8 +61,9 @@ func (g *Generator) GenerateFromEvent(event models.CalendarEvent, customPIN stri
 		}
 	}
 
-	// 2. Phone Last-4 extraction
-	if pin := g.extractPhoneLast4(event.Description); pin != "" {
+	// 2. Phone Last-4 extraction (only when 4-digit codes are allowed, e.g.
+	// not for a lock set to 6-digit codes)
+	if pin := g.extractPhoneLast4(event.Description); pin != "" && g.minLength <= 4 && g.maxLength >= 4 {
 		return GenerationResult{
 			PINCode: pin,
 			Method:  models.GenerationMethodPhoneLast4,
@@ -224,6 +226,9 @@ func pow10(n int) int {
 	return result
 }
 
+// Lengths returns the generator's minimum and maximum PIN length.
+func (g *Generator) Lengths() (min, max int) { return g.minLength, g.maxLength }
+
 // ParsePINSettings parses PIN settings from string values.
 func ParsePINSettings(minStr, maxStr string) (min, max int) {
 	min = 4
@@ -239,3 +244,24 @@ func ParsePINSettings(minStr, maxStr string) (min, max int) {
 	return min, max
 }
 
+// RandomDigits returns n random digits (crypto/rand), not starting with 0 and
+// not all the same digit.
+func RandomDigits(n int) string {
+	for {
+		b := make([]byte, n)
+		buf := make([]byte, n)
+		if _, err := cryptorand.Read(buf); err != nil {
+			panic(err)
+		}
+		same := true
+		for i := range b {
+			b[i] = '0' + buf[i]%10
+			if i > 0 && b[i] != b[0] {
+				same = false
+			}
+		}
+		if b[0] != '0' && !same {
+			return string(b)
+		}
+	}
+}

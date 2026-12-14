@@ -92,7 +92,7 @@ func (e *ScheduleEvaluator) GetNextActiveWindow(pin *models.StaticPINWithSchedul
 	}
 
 	localFrom := from.In(e.location)
-	
+
 	// Check each day for the next 7 days
 	for dayOffset := 0; dayOffset < 7; dayOffset++ {
 		checkDate := localFrom.AddDate(0, 0, dayOffset)
@@ -102,7 +102,7 @@ func (e *ScheduleEvaluator) GetNextActiveWindow(pin *models.StaticPINWithSchedul
 			if schedule.DayOfWeek == weekday {
 				// Parse start time
 				startHour, startMin := parseTime(schedule.StartTime)
-				
+
 				// Create the next occurrence
 				nextActive := time.Date(
 					checkDate.Year(), checkDate.Month(), checkDate.Day(),
@@ -188,6 +188,3 @@ func (e *ScheduleEvaluator) FilterActivePINs(pins []models.StaticPINWithSchedule
 func (e *ScheduleEvaluator) FilterActivePINsNow(pins []models.StaticPINWithSchedules) []models.StaticPINWithSchedules {
 	return e.FilterActivePINs(pins, time.Now())
 }
-
-
-

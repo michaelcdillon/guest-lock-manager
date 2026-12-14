@@ -6,27 +6,35 @@ import (
 
 // GuestPIN represents a PIN code generated for a guest from a calendar event.
 type GuestPIN struct {
-	ID                   string     `json:"id"`
-	CalendarID           string     `json:"calendar_id"`
-	EventUID             string     `json:"event_uid"`
-	EventSummary         *string    `json:"event_summary,omitempty"`
-	PINCode              string     `json:"pin_code"`
-	GenerationMethod     string     `json:"generation_method"`
-	CustomPIN            *string    `json:"custom_pin,omitempty"`
-	ValidFrom            time.Time  `json:"valid_from"`
-	ValidUntil           time.Time  `json:"valid_until"`
-	Status               string     `json:"status"`
-	RegenerationEligible bool       `json:"regeneration_eligible"`
-	CreatedAt            time.Time  `json:"created_at"`
-	UpdatedAt            time.Time  `json:"updated_at"`
+	ID                   string    `json:"id"`
+	CalendarID           string    `json:"calendar_id"`
+	EventUID             string    `json:"event_uid"`
+	EventSummary         *string   `json:"event_summary,omitempty"`
+	PINCode              string    `json:"pin_code"`
+	GenerationMethod     string    `json:"generation_method"`
+	CustomPIN            *string   `json:"custom_pin,omitempty"`
+	ValidFrom            time.Time `json:"valid_from"`
+	ValidUntil           time.Time `json:"valid_until"`
+	Status               string    `json:"status"`
+	RegenerationEligible bool      `json:"regeneration_eligible"`
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at"`
+	// Booking dates (local YYYY-MM-DD) and early/late times (HH:MM, nil =
+	// Settings default); ValidFrom/ValidUntil are computed from them.
+	CheckinDate  string  `json:"checkin_date"`
+	CheckoutDate string  `json:"checkout_date"`
+	EarlyCheckin *string `json:"early_checkin,omitempty"`
+	LateCheckout *string `json:"late_checkout,omitempty"`
+	// Cancelled: the booking left its calendar before it ended.
+	Cancelled bool `json:"cancelled"`
 }
 
 // PIN generation method constants - priority order (highest first)
 const (
-	GenerationMethodCustom           = "custom"            // Owner-specified custom PIN
-	GenerationMethodPhoneLast4       = "phone_last4"       // Last 4 digits from phone pattern
+	GenerationMethodCustom            = "custom"             // Owner-specified custom PIN
+	GenerationMethodPhoneLast4        = "phone_last4"        // Last 4 digits from phone pattern
 	GenerationMethodDescriptionRandom = "description_random" // Deterministic from description
-	GenerationMethodDateBased        = "date_based"        // Check-in + check-out days
+	GenerationMethodDateBased         = "date_based"         // Check-in + check-out days
 )
 
 // PIN status constants
@@ -76,6 +84,3 @@ func (p *GuestPIN) CanRegenerate(now time.Time) bool {
 	// Must be at least 1 day before valid_from
 	return p.ValidFrom.Sub(now) >= 24*time.Hour
 }
-
-
-

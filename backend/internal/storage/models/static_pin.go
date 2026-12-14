@@ -39,6 +39,11 @@ type StaticPINLock struct {
 	// Removing is set while the code is being cleared after the lock was unassigned.
 	Removing  bool    `json:"removing"`
 	LastError *string `json:"last_error,omitempty"`
+	// OverwriteOK: the user allowed writing over a code the add-on doesn't manage.
+	OverwriteOK bool `json:"overwrite_ok"`
+	// Mismatch: a refresh found the lock doesn't hold what was written; the
+	// scheduler leaves it until the user asks for a re-write.
+	Mismatch *string `json:"mismatch,omitempty"`
 }
 
 // StaticPINWithSchedules combines a static PIN with its schedules.

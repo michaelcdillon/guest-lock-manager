@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -350,4 +351,49 @@ func (c *HAClient) newRequest(ctx context.Context, method, path string, body io.
 	req.Header.Set("Content-Type", "application/json")
 
 	return req, nil
+}
+
+// NotifyServices lists Home Assistant's notify services (e.g.
+// mobile_app_<phone>, persistent_notification), skipping the generic ones
+// that need extra targeting.
+func (c *HAClient) NotifyServices(ctx context.Context) ([]string, error) {
+	req, err := c.newRequest(ctx, "GET", "/api/services", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, body)
+	}
+	var domains []struct {
+		Domain   string                     `json:"domain"`
+		Services map[string]json.RawMessage `json:"services"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&domains); err != nil {
+		return nil, fmt.Errorf("decoding response: %w", err)
+	}
+	out := []string{}
+	for _, d := range domains {
+		if d.Domain != "notify" {
+			continue
+		}
+		for name := range d.Services {
+			if name == "notify" || name == "send_message" {
+				continue
+			}
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// Notify sends a notification through notify.<service>.
+func (c *HAClient) Notify(ctx context.Context, service, title, message string) error {
+	return c.callService(ctx, "notify", service, map[string]any{"title": title, "message": message})
 }

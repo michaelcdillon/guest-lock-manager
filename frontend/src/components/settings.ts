@@ -4,7 +4,9 @@
  * System configuration and preferences.
  */
 
-import { api, type Settings as SettingsType } from '../services/api';
+import { api, pinLengthText, type Lock, type Settings as SettingsType } from '../services/api';
+import { NotificationSettingsCard } from './notification-settings';
+import { TokenSettingsCard } from './token-settings';
 
 /**
  * Render the settings page.
@@ -13,8 +15,9 @@ export async function Settings(): Promise<string> {
   let settings: SettingsType | null = null;
   let error: string | null = null;
 
+  let locks: Lock[] = [];
   try {
-    settings = await api.getSettings();
+    [settings, locks] = await Promise.all([api.getSettings(), api.getLocks().catch(() => [] as Lock[])]);
   } catch (e) {
     error = e instanceof Error ? e.message : 'Failed to load settings';
   }
@@ -43,7 +46,7 @@ export async function Settings(): Promise<string> {
               <form id="pinSettingsForm">
                 <div class="row mb-3">
                   <div class="col-6">
-                    <label class="form-label" for="minPinLength">Minimum PIN Length</label>
+                    <label class="form-label" for="minPinLength">Minimum guest PIN length</label>
                     <select class="form-select" id="minPinLength">
                       ${[4, 5, 6, 7, 8].map(n => `
                         <option value="${n}" ${settings.min_pin_length === String(n) ? 'selected' : ''}>
@@ -53,7 +56,7 @@ export async function Settings(): Promise<string> {
                     </select>
                   </div>
                   <div class="col-6">
-                    <label class="form-label" for="maxPinLength">Maximum PIN Length</label>
+                    <label class="form-label" for="maxPinLength">Maximum guest PIN length</label>
                     <select class="form-select" id="maxPinLength">
                       ${[4, 5, 6, 7, 8].map(n => `
                         <option value="${n}" ${settings.max_pin_length === String(n) ? 'selected' : ''}>
@@ -64,8 +67,24 @@ export async function Settings(): Promise<string> {
                   </div>
                 </div>
                 <p class="form-text">
-                  PIN length applies to automatically generated PINs. Custom PINs may vary.
+                  Used for generated guest PINs only when no lock reports its PIN length.
+                  A lock with a <em>User Code PIN Length</em> setting (most Schlage/Allegion locks) only accepts
+                  codes of exactly that length. Guest codes use the shortest length among your locks (at least 4),
+                  and the phone last-4 method is only used when that length is 4. Static and custom PINs must
+                  match each lock's length too. Locks using fewer than 4 digits get no PINs from the add-on.
                 </p>
+                ${locks.length ? `
+                <div class="small">
+                  <div class="fw-semibold mb-1">Lock PIN lengths</div>
+                  <p class="mb-1">${locks[0]?.guest_pin_length
+                    ? `Guest codes are <strong>${locks[0].guest_pin_length} digits</strong>: the shortest length used by your locks. Every guest gets one code for all locks; a lock using a different length gets no guest PINs until you change its PIN length (Locks → Lock PIN Management).`
+                    : 'No lock reports a PIN length yet, so guest codes use the range above.'}</p>
+                  <ul class="mb-0">
+                    ${locks.map(l => `<li>${escapeHtml(l.name)}: ${escapeHtml(pinLengthText(l))}${l.pin_length_source === 'config' ? ' (lock setting)' : ''}${
+                      l.static_eligible === false ? ' <span class="badge bg-danger">no guest or static PINs</span>'
+                      : l.guest_eligible === false ? ' <span class="badge bg-warning text-dark">no guest PINs</span>' : ''}</li>`).join('')}
+                  </ul>
+                </div>` : ''}
               </form>
             </div>
           </div>
@@ -89,6 +108,9 @@ export async function Settings(): Promise<string> {
                            value="${settings.checkout_time}">
                   </div>
                 </div>
+                <div class="form-text mb-3">A guest's code works from check-in on the arrival day until checkout on the
+                  departure day. Give one guest an early check-in or late checkout on the Guests page. Changes here
+                  apply to existing bookings at their calendar's next sync.</div>
                 <div class="mb-3">
                   <label class="form-label" for="syncInterval">Default Sync Interval</label>
                   <select class="form-select" id="syncInterval">
@@ -175,6 +197,9 @@ export async function Settings(): Promise<string> {
             </div>
           </div>
         </div>
+
+        ${NotificationSettingsCard()}
+        ${TokenSettingsCard()}
       </div>
 
       <!-- Save Button -->
@@ -187,3 +212,7 @@ export async function Settings(): Promise<string> {
   `;
 }
 
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+}

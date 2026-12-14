@@ -384,3 +384,162 @@ body {
 
 
 
+
+// ---------------------------------------------------------------------------
+// Lock PIN Management (slot map)
+
+.slot-map {
+  color: $body-color;
+
+  .sm-intro { max-width: 640px; font-size: 14px; }
+  .sm-muted { color: var(--glm-text-muted); }
+  a { color: $secondary; }
+
+  .sm-loading {
+    background: var(--glm-surface); border: 1px solid var(--glm-border); border-radius: 12px;
+    padding: 12px 16px; margin-bottom: 16px;
+    .progress { background: $body-bg; }
+    .progress-bar { background-color: $primary; }
+  }
+
+  .sm-legend {
+    display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 12px; color: $body-color;
+    > span { display: flex; align-items: center; gap: 6px; }
+  }
+  .sm-swatch { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
+
+  .sm-grid-card {
+    flex: 999 1 640px; min-width: 0; background: var(--glm-surface); border: 1px solid var(--glm-border);
+    border-radius: 14px; overflow-x: auto;
+  }
+  .sm-grid { min-width: 560px; }
+  .sm-row { display: grid; gap: 8px; align-items: stretch; }
+  .sm-head {
+    padding: 14px 14px 10px; border-bottom: 1px solid var(--glm-border);
+    position: sticky; top: 0; background: var(--glm-surface); z-index: 1;
+  }
+  .sm-body { padding: 8px 14px 14px; display: flex; flex-direction: column; gap: 6px; }
+  .sm-slotno {
+    font-size: 13px; color: var(--glm-text-muted); font-family: var(--bs-font-monospace);
+    font-variant-numeric: tabular-nums; align-self: center; text-align: right; padding-right: 6px;
+  }
+  .sm-band {
+    margin: 10px 0 2px; padding: 8px 10px; border-radius: 8px;
+    background: rgba($secondary, 0.12); border: 1px solid rgba($secondary, 0.35);
+    color: lighten($secondary, 25%); font-size: 13px; font-weight: 600;
+  }
+  .sm-num { width: 64px; }
+
+  .sm-cell {
+    text-align: left; min-height: 44px; padding: 5px 8px; border-radius: 8px; cursor: pointer;
+    min-width: 0; position: relative; font: inherit;
+    transition: filter 0.1s;
+    &:hover { filter: brightness(1.15); }
+    &:focus-visible { outline: 3px solid $primary; outline-offset: 2px; }
+  }
+  .sm-label { display: block; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sm-sub { display: block; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.85; min-height: 1em; }
+  .sm-was { display: block; font-size: 10px; opacity: 0.8; font-style: italic; }
+  .sm-write { margin-right: 4px; }
+  .sm-warn {
+    display: inline-block; width: 14px; height: 14px; line-height: 14px; text-align: center;
+    border-radius: 50%; background: $warning; color: $body-bg; font-size: 10px; margin-right: 4px;
+  }
+  .sm-selected { box-shadow: 0 0 0 3px $primary; }
+  .sm-conflict { box-shadow: 0 0 0 2px $danger; }
+  .sm-selected.sm-conflict { box-shadow: 0 0 0 2px $danger, 0 0 0 5px $primary; }
+  .sm-dim { opacity: 0.3; }
+
+  // Cell kinds, tuned for the dark theme. Text/background pairs keep >= 4.5:1.
+  @mixin kind($bg, $fg, $border) { background: $bg; color: $fg; border: $border; }
+  .sm-empty      { @include kind($body-bg, #94a3b8, 1px solid $border-color); }
+  .sm-guestfree  { @include kind(rgba($secondary, 0.08), #7dd3fc, 1px dashed rgba($secondary, 0.5)); }
+  .sm-guest      { @include kind(#0369a1, #f0f9ff, 1px solid $secondary); }
+  .sm-static     { @include kind(#047857, #ecfdf5, 1px solid $success); }
+  .sm-unimported { @include kind(rgba($primary, 0.14), #fcd34d, 1px solid $primary); }
+  .sm-hidden     { @include kind(#475569, #f1f5f9, 1px solid #64748b); }
+  .sm-reserved   { @include kind(rgba($info, 0.16), #c7d2fe, 1px solid $info); }
+  .sm-unknown    { @include kind(transparent, #94a3b8, 1px dashed #475569); }
+
+  .sm-side { flex: 1 1 320px; min-width: 280px; display: flex; flex-direction: column; gap: 16px; }
+  .sm-panel {
+    background: var(--glm-surface); border: 1px solid var(--glm-border); border-radius: 14px;
+    padding: 18px; color: $body-color;
+    p { color: $body-color; }
+    code { color: $primary; }
+  }
+  .sm-decided {
+    padding: 10px 12px; border-radius: 10px; background: rgba($success, 0.12);
+    border: 1px solid rgba($success, 0.35); color: #6ee7b7; font-size: 14px; margin-bottom: 10px;
+  }
+  .sm-target { min-height: 40px; font-size: 14px; }
+  .sm-hint { font-size: 11px; color: var(--glm-text-muted); width: 90px; }
+  .sm-sumrow { font-size: 14px; padding: 6px 0; border-bottom: 1px solid var(--glm-border); }
+
+  .sm-btn-import {
+    background: $success; color: $body-bg; font-weight: 600; border: 0;
+    &:hover { background: lighten($success, 8%); color: $body-bg; }
+  }
+  .sm-btn-reserve {
+    border: 1px solid $info; background: rgba($info, 0.12); color: #c7d2fe; font-weight: 600;
+    &:hover { background: rgba($info, 0.25); color: #e0e7ff; }
+  }
+  .sm-btn-scan {
+    border: 1px solid $secondary; background: rgba($secondary, 0.1); color: #7dd3fc;
+    font-weight: 600; font-size: 12px; align-self: flex-start;
+    &:hover { background: rgba($secondary, 0.22); color: #bae6fd; }
+  }
+  .sm-danger-panel { border-color: rgba($danger, 0.6); }
+  .sm-badge-warn { background: rgba($warning, 0.2); color: #fcd34d; border: 1px solid $warning; }
+  .sm-btn-danger {
+    border: 1px solid $danger; background: rgba($danger, 0.1); color: #fca5a5; font-weight: 600;
+    &:hover { background: rgba($danger, 0.22); color: #fecaca; }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Live lock status (dashboard cards, Locks page details)
+
+.lock-card {
+  &.has-alert { border-color: rgba($danger, 0.7); }
+}
+.lock-state {
+  font-size: 0.8rem;
+  &.locked   { background: rgba($success, 0.18); color: #6ee7b7; border: 1px solid $success; }
+  &.unlocked { background: rgba($warning, 0.18); color: #fcd34d; border: 1px solid $warning; }
+  &.jammed   { background: rgba($danger, 0.2); color: #fca5a5; border: 1px solid $danger; }
+  &.pending  { background: rgba($secondary, 0.15); color: #7dd3fc; border: 1px solid $secondary; }
+  &.offline  { background: rgba(#64748b, 0.2); color: #cbd5e1; border: 1px solid #64748b; }
+}
+.lock-battery {
+  display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums;
+  .lock-battery-bar {
+    width: 36px; height: 10px; border: 1px solid #64748b; border-radius: 3px; overflow: hidden; display: inline-block;
+    > span { display: block; height: 100%; background: $success; }
+  }
+  &.mid .lock-battery-bar > span { background: $warning; }
+  &.low { color: #fca5a5; .lock-battery-bar > span { background: $danger; } }
+}
+.lock-alerts .badge { font-weight: 500; }
+.lock-details > td { background: rgba($body-bg, 0.6); }
+.lock-event-list li { padding: 2px 0; }
+.lock-note { color: #7dd3fc; }
+.slot-map .sm-range-card, .sm-range-card {
+  padding: 10px 14px; border: 1px solid rgba(#64748b, 0.5); border-radius: 8px; background: rgba(#0f172a, 0.35);
+}
+
+// Dashboard cards that open a page
+.dash-card {
+  cursor: pointer;
+  transition: box-shadow .15s ease, transform .15s ease;
+  &:hover, &:focus-visible { box-shadow: 0 .25rem .75rem rgba(0, 0, 0, .12); transform: translateY(-1px); outline: none; }
+  .dash-open { color: var(--bs-secondary-color); font-size: 1.25rem; line-height: 1; }
+  .list-group-item { background: transparent; }
+}
+.dash-big { font-size: 1.35rem; font-weight: 600; line-height: 1.3; }
+.dash-attn li + li { margin-top: .35rem; }
+.dash-dot {
+  display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; margin-right: .4rem; vertical-align: middle;
+  &.on { background: var(--bs-success); }
+  &.off { background: var(--bs-secondary-bg); border: 1px solid var(--bs-secondary-color); }
+}

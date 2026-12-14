@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/gorilla/mux"
 	"github.com/guest-lock-manager/backend/internal/api/middleware"
@@ -24,6 +26,46 @@ type LockResponse struct {
 	BatteryLevel      *int    `json:"battery_level,omitempty"`
 	LastSeenAt        *string `json:"last_seen_at,omitempty"`
 	DirectIntegration *string `json:"direct_integration,omitempty"`
+	// PinLength is the code length the lock accepts; PinLengthSource is
+	// "config" (the lock's own setting, enforced exactly) or "codes"
+	// (inferred from codes on the lock). Absent when unknown.
+	PinLength       *int   `json:"pin_length,omitempty"`
+	PinLengthSource string `json:"pin_length_source,omitempty"`
+	storage.LockEligibility
+	// GuestPinLength is the shared length of guest codes (0 = Settings range).
+	GuestPinLength int `json:"guest_pin_length"`
+	// Slot summary: the part of the shared guest range on this lock (0/0 when
+	// none fits) and how many slots the add-on uses.
+	GuestRangeStart int `json:"guest_range_start"`
+	GuestRangeEnd   int `json:"guest_range_end"`
+	GuestPinsInUse  int `json:"guest_pins_in_use"`
+	StaticPinsInUse int `json:"static_pins_in_use"`
+	ReservedSlots   int `json:"reserved_slots"`
+	// GuestEnabled: calendar guest codes go to this lock.
+	GuestEnabled     bool   `json:"guest_enabled"`
+	TotalSlotsSource string `json:"total_slots_source,omitempty"`
+}
+
+// withEligibility fills in which PINs each lock may receive.
+func withEligibility(ctx context.Context, db *storage.DB, locks []LockResponse) {
+	policy, err := storage.LoadGuestPolicy(ctx, db)
+	if err != nil {
+		return
+	}
+	rng := storage.LoadGuestRange(ctx, db)
+	for i := range locks {
+		l := &locks[i]
+		l.LockEligibility = policy.Locks[l.ID]
+		l.GuestPinLength = policy.Length
+		if gs, ge, ok := rng.For(l.TotalSlots); ok {
+			l.GuestRangeStart, l.GuestRangeEnd = gs, ge
+		}
+		_ = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM guest_pin_locks gpl JOIN guest_pins gp ON gp.id = gpl.guest_pin_id
+			WHERE gpl.lock_id = ? AND gpl.sync_status != 'removed' AND gp.status != 'expired'`, l.ID).Scan(&l.GuestPinsInUse)
+		_ = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM static_pin_locks WHERE lock_id = ? AND removing = 0`, l.ID).Scan(&l.StaticPinsInUse)
+		_ = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM lock_slot_reservations WHERE lock_id = ?`, l.ID).Scan(&l.ReservedSlots)
+		_ = db.QueryRowContext(ctx, `SELECT COALESCE(total_slots_source, ''), guest_enabled FROM managed_locks WHERE id = ?`, l.ID).Scan(&l.TotalSlotsSource, &l.GuestEnabled)
+	}
 }
 
 // ListLocks returns all managed locks.
@@ -33,7 +75,7 @@ func ListLocks(db *storage.DB) http.HandlerFunc {
 
 		rows, err := db.QueryContext(ctx, `
 			SELECT id, entity_id, name, protocol, total_slots, guest_slots, static_slots,
-			       online, state, battery_level, last_seen_at, direct_integration
+			       online, state, battery_level, last_seen_at, direct_integration, pin_length, COALESCE(pin_length_source, '')
 			FROM managed_locks ORDER BY name
 		`)
 		if err != nil {
@@ -45,7 +87,7 @@ func ListLocks(db *storage.DB) http.HandlerFunc {
 		var locks []LockResponse
 		for rows.Next() {
 			var l LockResponse
-			if err := rows.Scan(&l.ID, &l.EntityID, &l.Name, &l.Protocol, &l.TotalSlots, &l.GuestSlots, &l.StaticSlots, &l.Online, &l.State, &l.BatteryLevel, &l.LastSeenAt, &l.DirectIntegration); err != nil {
+			if err := rows.Scan(&l.ID, &l.EntityID, &l.Name, &l.Protocol, &l.TotalSlots, &l.GuestSlots, &l.StaticSlots, &l.Online, &l.State, &l.BatteryLevel, &l.LastSeenAt, &l.DirectIntegration, &l.PinLength, &l.PinLengthSource); err != nil {
 				middleware.WriteError(w, http.StatusInternalServerError, middleware.ErrInternalError, "Failed to scan lock")
 				return
 			}
@@ -55,6 +97,7 @@ func ListLocks(db *storage.DB) http.HandlerFunc {
 		if locks == nil {
 			locks = []LockResponse{}
 		}
+		withEligibility(r.Context(), db, locks)
 
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(locks)
@@ -95,8 +138,8 @@ func DiscoverLocks(db *storage.DB) http.HandlerFunc {
 
 			id := storage.GenerateID()
 			_, err := db.ExecContext(ctx, `
-				INSERT INTO managed_locks (id, entity_id, name, protocol, online, state, battery_level, direct_integration)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+				INSERT INTO managed_locks (id, entity_id, name, protocol, online, state, battery_level, direct_integration, guest_enabled)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
 			`, id, d.EntityID, d.Name, d.Protocol, d.Online, d.State, d.BatteryLevel, d.DirectIntegration)
 
 			if err != nil {
@@ -136,9 +179,9 @@ func GetLock(db *storage.DB) http.HandlerFunc {
 		var l LockResponse
 		err := db.QueryRowContext(ctx, `
 			SELECT id, entity_id, name, protocol, total_slots, guest_slots, static_slots,
-			       online, state, battery_level, last_seen_at, direct_integration
+			       online, state, battery_level, last_seen_at, direct_integration, pin_length, COALESCE(pin_length_source, '')
 			FROM managed_locks WHERE id = ?
-		`, id).Scan(&l.ID, &l.EntityID, &l.Name, &l.Protocol, &l.TotalSlots, &l.GuestSlots, &l.StaticSlots, &l.Online, &l.State, &l.BatteryLevel, &l.LastSeenAt, &l.DirectIntegration)
+		`, id).Scan(&l.ID, &l.EntityID, &l.Name, &l.Protocol, &l.TotalSlots, &l.GuestSlots, &l.StaticSlots, &l.Online, &l.State, &l.BatteryLevel, &l.LastSeenAt, &l.DirectIntegration, &l.PinLength, &l.PinLengthSource)
 
 		if err != nil {
 			middleware.WriteError(w, http.StatusNotFound, middleware.ErrNotFound, "Lock not found")
@@ -156,35 +199,24 @@ func UpdateLock(db *storage.DB) http.HandlerFunc {
 		id := mux.Vars(r)["id"]
 		ctx := r.Context()
 
+		// Only the display name is edited here; slots are managed on Lock PIN
+		// Management (guest range, reservations) and read from the lock.
 		var req struct {
-			Name        string `json:"name"`
-			TotalSlots  int    `json:"total_slots"`
-			GuestSlots  int    `json:"guest_slots"`
-			StaticSlots int    `json:"static_slots"`
+			Name string `json:"name"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			middleware.WriteError(w, http.StatusBadRequest, middleware.ErrBadRequest, "Invalid request body")
 			return
 		}
-
-		if req.TotalSlots <= 0 {
-			middleware.WriteError(w, http.StatusBadRequest, middleware.ErrValidation, "total_slots must be greater than zero")
-			return
-		}
-		if req.GuestSlots < 0 || req.StaticSlots < 0 {
-			middleware.WriteError(w, http.StatusBadRequest, middleware.ErrValidation, "guest_slots and static_slots must be non-negative")
-			return
-		}
-		if req.GuestSlots+req.StaticSlots > req.TotalSlots {
-			middleware.WriteError(w, http.StatusBadRequest, middleware.ErrValidation, "guest_slots + static_slots cannot exceed total_slots")
+		req.Name = strings.TrimSpace(req.Name)
+		if req.Name == "" {
+			middleware.WriteError(w, http.StatusBadRequest, middleware.ErrValidation, "name is required")
 			return
 		}
 
 		result, err := db.ExecContext(ctx, `
-			UPDATE managed_locks SET
-			name = ?, total_slots = ?, guest_slots = ?, static_slots = ?, updated_at = CURRENT_TIMESTAMP
-			WHERE id = ?
-	`, req.Name, req.TotalSlots, req.GuestSlots, req.StaticSlots, id)
+			UPDATE managed_locks SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+		`, req.Name, id)
 
 		if err != nil {
 			middleware.WriteError(w, http.StatusInternalServerError, middleware.ErrInternalError, "Failed to update lock")
@@ -200,9 +232,9 @@ func UpdateLock(db *storage.DB) http.HandlerFunc {
 		// Return updated lock
 		var resp LockResponse
 		err = db.QueryRowContext(ctx, `
-			SELECT id, entity_id, name, protocol, total_slots, guest_slots, static_slots, online, state, battery_level, last_seen_at, direct_integration
+			SELECT id, entity_id, name, protocol, total_slots, guest_slots, static_slots, online, state, battery_level, last_seen_at, direct_integration, pin_length, COALESCE(pin_length_source, '')
 			FROM managed_locks WHERE id = ?
-		`, id).Scan(&resp.ID, &resp.EntityID, &resp.Name, &resp.Protocol, &resp.TotalSlots, &resp.GuestSlots, &resp.StaticSlots, &resp.Online, &resp.State, &resp.BatteryLevel, &resp.LastSeenAt, &resp.DirectIntegration)
+		`, id).Scan(&resp.ID, &resp.EntityID, &resp.Name, &resp.Protocol, &resp.TotalSlots, &resp.GuestSlots, &resp.StaticSlots, &resp.Online, &resp.State, &resp.BatteryLevel, &resp.LastSeenAt, &resp.DirectIntegration, &resp.PinLength, &resp.PinLengthSource)
 		if err != nil {
 			middleware.WriteError(w, http.StatusInternalServerError, middleware.ErrInternalError, "Failed to load updated lock")
 			return

@@ -209,7 +209,7 @@ func (r *StaticPINRepository) RemoveFromLock(ctx context.Context, staticPINID, l
 func (r *StaticPINRepository) GetLockAssignments(ctx context.Context, staticPINID string) ([]models.StaticPINLock, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT static_pin_id, lock_id, slot_number, sync_status, last_synced_at, COALESCE(applied_state, ''),
-		       removing, last_error
+		       removing, last_error, overwrite_ok, mismatch
 		FROM static_pin_locks WHERE static_pin_id = ?
 	`, staticPINID)
 	if err != nil {
@@ -220,7 +220,7 @@ func (r *StaticPINRepository) GetLockAssignments(ctx context.Context, staticPINI
 	var assignments []models.StaticPINLock
 	for rows.Next() {
 		var a models.StaticPINLock
-		if err := rows.Scan(&a.StaticPINID, &a.LockID, &a.SlotNumber, &a.SyncStatus, &a.LastSyncedAt, &a.AppliedState, &a.Removing, &a.LastError); err != nil {
+		if err := rows.Scan(&a.StaticPINID, &a.LockID, &a.SlotNumber, &a.SyncStatus, &a.LastSyncedAt, &a.AppliedState, &a.Removing, &a.LastError, &a.OverwriteOK, &a.Mismatch); err != nil {
 			continue
 		}
 		assignments = append(assignments, a)
@@ -316,4 +316,16 @@ func (r *StaticPINRepository) ResetApplied(ctx context.Context, staticPINID, loc
 		WHERE static_pin_id = ? AND lock_id = ?
 	`, staticPINID, lockID)
 	return err
+}
+
+// IsReserved reports whether a lock slot is reserved (never written).
+func (r *StaticPINRepository) IsReserved(ctx context.Context, lockID string, slot int) bool {
+	var n int
+	_ = r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM lock_slot_reservations WHERE lock_id = ? AND slot_number = ?`, lockID, slot).Scan(&n)
+	return n > 0
+}
+
+// PinLengthCheck is storage.PinLengthCheck against this repository's database.
+func (r *StaticPINRepository) PinLengthCheck(ctx context.Context, lockID, code string) string {
+	return PinLengthCheck(ctx, r.db, lockID, code)
 }

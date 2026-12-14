@@ -332,9 +332,59 @@ func (s UserCodeSlot) Masked() bool {
 	return s.Code != "" && strings.Trim(s.Code, "*") == ""
 }
 
+// UserCodeState is everything Z-Wave JS has cached about a node's user codes.
+type UserCodeState struct {
+	// SupportedUsers is how many user code slots the lock has (0 if unknown).
+	SupportedUsers int
+	// Slots holds the cached slots; slots Z-Wave JS has never read are absent.
+	Slots map[int]UserCodeSlot
+	// PinLength is the lock's configured code length (a Configuration CC
+	// parameter such as Schlage's "User Code PIN Length"); 0 if unknown.
+	PinLength int
+	// HasPinLengthParam is true when the lock has such a parameter, even if
+	// Z-Wave JS hasn't read its value.
+	HasPinLengthParam bool
+	// PinLengthParam is the Configuration CC parameter number of that setting.
+	PinLengthParam int
+	// NotReady: Z-Wave JS is interviewing the node and has no values for it.
+	NotReady bool
+}
+
 // CachedUserCodes returns the user code slots Z-Wave JS has cached for a node,
 // without any radio traffic. Slots it has never read are absent.
 func (c *ZWaveJSUIClient) CachedUserCodes(ctx context.Context, nodeID int) (map[int]UserCodeSlot, error) {
+	st, err := c.CachedUserCodeState(ctx, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	return st.Slots, nil
+}
+
+const ccConfiguration = 112
+
+// isPinLengthLabel matches Configuration CC parameters that set the user code
+// length, e.g. Schlage/Allegion "User Code PIN Length".
+func isPinLengthLabel(label string) bool {
+	l := strings.ToLower(label)
+	return (strings.Contains(l, "pin") || strings.Contains(l, "code")) && strings.Contains(l, "length")
+}
+
+// CachedUserCodeState is CachedUserCodes plus the lock's slot count.
+func (c *ZWaveJSUIClient) CachedUserCodeState(ctx context.Context, nodeID int) (*UserCodeState, error) {
+	all, err := c.CachedUserCodeStates(ctx, []int{nodeID})
+	if err != nil {
+		return nil, err
+	}
+	st, ok := all[nodeID]
+	if !ok {
+		return nil, fmt.Errorf("node %d not found in Z-Wave JS", nodeID)
+	}
+	return st, nil
+}
+
+// CachedUserCodeStates reads the cached user code state of several nodes with
+// one state dump. Nodes Z-Wave JS doesn't know are absent from the result.
+func (c *ZWaveJSUIClient) CachedUserCodeStates(ctx context.Context, nodeIDs []int) (map[int]*UserCodeState, error) {
 	res, err := c.Invoke(ctx, map[string]any{"command": "start_listening"})
 	if err != nil {
 		return nil, err
@@ -342,12 +392,16 @@ func (c *ZWaveJSUIClient) CachedUserCodes(ctx context.Context, nodeID int) (map[
 	var out struct {
 		State struct {
 			Nodes []struct {
-				NodeID int `json:"nodeId"`
+				NodeID int   `json:"nodeId"`
+				Ready  *bool `json:"ready"`
 				Values []struct {
 					CommandClass int             `json:"commandClass"`
 					Property     any             `json:"property"`
 					PropertyKey  any             `json:"propertyKey"`
 					Value        json.RawMessage `json:"value"`
+					Metadata     struct {
+						Label string `json:"label"`
+					} `json:"metadata"`
 				} `json:"values"`
 			} `json:"nodes"`
 		} `json:"state"`
@@ -355,31 +409,92 @@ func (c *ZWaveJSUIClient) CachedUserCodes(ctx context.Context, nodeID int) (map[
 	if err := json.Unmarshal(res, &out); err != nil {
 		return nil, fmt.Errorf("decode Z-Wave JS state: %w", err)
 	}
-	slots := map[int]UserCodeSlot{}
+	want := map[int]bool{}
+	for _, n := range nodeIDs {
+		want[n] = true
+	}
+	result := map[int]*UserCodeState{}
 	for _, n := range out.State.Nodes {
-		if n.NodeID != nodeID {
+		if !want[n.NodeID] {
 			continue
 		}
+		if n.Ready != nil && !*n.Ready {
+			// Being (re-)interviewed: Z-Wave JS has dropped its values for now.
+			result[n.NodeID] = &UserCodeState{NotReady: true}
+			continue
+		}
+		st := &UserCodeState{Slots: map[int]UserCodeSlot{}}
 		for _, v := range n.Values {
-			key, ok := v.PropertyKey.(float64)
-			if v.CommandClass != ccUserCode || !ok {
+			if v.CommandClass == ccConfiguration && isPinLengthLabel(v.Metadata.Label) {
+				st.HasPinLengthParam = true
+				if p, ok := v.Property.(float64); ok {
+					st.PinLengthParam = int(p)
+				}
+				var n int
+				if json.Unmarshal(v.Value, &n) == nil && n > 0 {
+					st.PinLength = n
+				}
 				continue
 			}
-			sl := slots[int(key)]
-			switch fmt.Sprint(v.Property) {
+			if v.CommandClass != ccUserCode {
+				continue
+			}
+			prop := fmt.Sprint(v.Property)
+			key, ok := v.PropertyKey.(float64)
+			if !ok {
+				if prop == "supportedUsers" {
+					_ = json.Unmarshal(v.Value, &st.SupportedUsers)
+				}
+				continue
+			}
+			sl := st.Slots[int(key)]
+			switch prop {
 			case "userIdStatus":
-				var st int
-				if json.Unmarshal(v.Value, &st) == nil {
-					sl.Status = &st
+				var s int
+				if json.Unmarshal(v.Value, &s) == nil {
+					sl.Status = &s
 				}
 			case "userCode":
 				_ = json.Unmarshal(v.Value, &sl.Code)
 			}
-			slots[int(key)] = sl
+			st.Slots[int(key)] = sl
 		}
-		return slots, nil
+		if st.SupportedUsers == 0 {
+			// supportedUsers is an internal value: not in the state dump, but
+			// readable from the value DB without radio traffic.
+			if res, err := c.Invoke(ctx, map[string]any{
+				"command": "node.get_value", "nodeId": n.NodeID,
+				"valueId": map[string]any{"commandClass": ccUserCode, "endpoint": 0, "property": "supportedUsers"},
+			}); err == nil {
+				var v struct {
+					Value int `json:"value"`
+				}
+				if json.Unmarshal(res, &v) == nil {
+					st.SupportedUsers = v.Value
+				}
+			}
+		}
+		if st.SupportedUsers == 0 {
+			// Fall back to the highest slot Z-Wave JS knows about.
+			for k := range st.Slots {
+				if k > st.SupportedUsers {
+					st.SupportedUsers = k
+				}
+			}
+		}
+		result[n.NodeID] = st
 	}
-	return nil, fmt.Errorf("node %d not found in Z-Wave JS", nodeID)
+	return result, nil
+}
+
+// ReadUserCode reads one slot from the lock (wakes it). It also refreshes
+// Z-Wave JS's cache for that slot. ok is false if the lock did not answer.
+func (c *ZWaveJSUIClient) ReadUserCode(ctx context.Context, nodeID, slot int) (UserCodeSlot, bool, error) {
+	status, code, err := c.readUserCode(ctx, nodeID, slot)
+	if err != nil || status == nil {
+		return UserCodeSlot{}, false, err
+	}
+	return UserCodeSlot{Status: status, Code: code}, true, nil
 }
 
 // readUserCode reads a slot from the lock (radio round trip).
@@ -431,4 +546,45 @@ func (c *ZWaveJSUIClient) verifyUserCode(ctx context.Context, nodeID, slot int, 
 	}
 	log.Printf("Z-Wave JS UI: could not read back node %d slot %d to verify; assuming the write took", nodeID, slot)
 	return nil
+}
+
+// SetConfigParam writes a Configuration CC parameter (wakes the lock) and
+// reads it back. It returns the value the lock reports afterwards.
+func (c *ZWaveJSUIClient) SetConfigParam(ctx context.Context, nodeID, param, value int) (int, error) {
+	if _, err := c.Invoke(ctx, map[string]any{
+		"command": "node.set_value", "nodeId": nodeID,
+		"valueId": map[string]any{"commandClass": ccConfiguration, "endpoint": 0, "property": param},
+		"value":   value,
+	}); err != nil {
+		return 0, fmt.Errorf("setting parameter %d: %w", param, err)
+	}
+	return c.GetConfigParam(ctx, nodeID, param)
+}
+
+// GetConfigParam reads a Configuration CC parameter from the lock (wakes it).
+func (c *ZWaveJSUIClient) GetConfigParam(ctx context.Context, nodeID, param int) (int, error) {
+	res, err := c.Invoke(ctx, map[string]any{
+		"command": "endpoint.invoke_cc_api", "nodeId": nodeID, "endpoint": 0,
+		"commandClass": ccConfiguration, "methodName": "get", "args": []any{param},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("reading parameter %d: %w", param, err)
+	}
+	var out struct {
+		Response json.RawMessage `json:"response"`
+	}
+	if err := json.Unmarshal(res, &out); err != nil || len(out.Response) == 0 || string(out.Response) == "null" {
+		return 0, fmt.Errorf("lock didn't report parameter %d", param)
+	}
+	var n int
+	if json.Unmarshal(out.Response, &n) == nil {
+		return n, nil
+	}
+	var obj struct {
+		Value int `json:"value"`
+	}
+	if json.Unmarshal(out.Response, &obj) == nil {
+		return obj.Value, nil
+	}
+	return 0, fmt.Errorf("unexpected reply for parameter %d: %s", param, out.Response)
 }

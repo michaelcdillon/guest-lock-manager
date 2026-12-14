@@ -2,6 +2,7 @@ package lock
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -18,6 +19,7 @@ type Manager struct {
 	guestPINRepo *storage.GuestPINRepository
 	haClient     *HAClient
 	zwaveClient  *ZWaveJSUIClient
+	notifier     PINNotifier
 
 	// Batching for battery efficiency
 	pendingOps  map[string][]PINOperation
@@ -203,6 +205,17 @@ func (m *Manager) flushBatch() {
 		}
 
 		for _, op := range lockOps {
+			// Last line of defence: never send a code the lock's length
+			// setting would reject (or a lock too short for the add-on).
+			if op.Operation == "set" {
+				if msg := storage.PinLengthCheck(ctx, m.db, lockID, op.PINCode); msg != "" {
+					log.Printf("Not writing slot %d on lock %s: %s", op.SlotNumber, lockID, msg)
+					if op.Done != nil {
+						op.Done(errors.New(msg))
+					}
+					continue
+				}
+			}
 			if op.Started != nil {
 				op.Started()
 			}
@@ -237,6 +250,9 @@ func (m *Manager) flushBatch() {
 
 			if op.GuestPINID != "" {
 				m.guestPINRepo.UpdateLockSyncStatus(ctx, op.GuestPINID, lockID, status, errMsg)
+				if m.notifier != nil {
+					m.notifier.PINResult("guest", op.GuestPINID, lockID, op.Operation, err)
+				}
 			}
 			if op.Done != nil {
 				op.Done(err)
@@ -405,4 +421,153 @@ func (m *Manager) CachedUserCodes(ctx context.Context, lockID string) (map[int]U
 		return nil, err
 	}
 	return m.zwaveClient.CachedUserCodes(ctx, nodeID)
+}
+
+// UserCodeState returns Z-Wave JS's cached user code state for a managed lock.
+func (m *Manager) UserCodeState(ctx context.Context, lockID string) (*UserCodeState, error) {
+	nodeID, err := m.NodeIDForLock(ctx, lockID)
+	if err != nil {
+		return nil, err
+	}
+	st, err := m.zwaveClient.CachedUserCodeState(ctx, nodeID)
+	if err == nil && st.NotReady {
+		return nil, fmt.Errorf("node %d: %w", nodeID, ErrNodeNotReady)
+	}
+	return st, err
+}
+
+// ReadSlot reads one user code slot from a managed lock (wakes the lock).
+func (m *Manager) ReadSlot(ctx context.Context, lockID string, slot int) (UserCodeSlot, bool, error) {
+	nodeID, err := m.NodeIDForLock(ctx, lockID)
+	if err != nil {
+		return UserCodeSlot{}, false, err
+	}
+	return m.zwaveClient.ReadUserCode(ctx, nodeID, slot)
+}
+
+// SlotsInUse reports which user code slots of a lock hold a code, per the
+// Z-Wave JS cache (slots it has never read are not included).
+func (m *Manager) SlotsInUse(ctx context.Context, lockID string) (map[int]bool, error) {
+	st, err := m.UserCodeState(ctx, lockID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int]bool{}
+	for n, sl := range st.Slots {
+		if sl.InUse() {
+			out[n] = true
+		}
+	}
+	return out, nil
+}
+
+// ErrNodeNotReady means Z-Wave JS is interviewing the lock and has no values
+// for it yet; callers should wait rather than assume anything about its slots.
+var ErrNodeNotReady = errors.New("Z-Wave JS is interviewing this lock; try again when it finishes")
+
+// UserCodeStates reads the cached user code state of several managed locks
+// with one Home Assistant lookup and one Z-Wave JS state dump. Locks that
+// can't be read get an entry in errs instead. progress, if set, is told what
+// is happening.
+func (m *Manager) UserCodeStates(ctx context.Context, lockIDs []string, progress func(string)) (states map[string]*UserCodeState, errs map[string]error) {
+	states, errs = map[string]*UserCodeState{}, map[string]error{}
+	say := func(s string) {
+		if progress != nil {
+			progress(s)
+		}
+	}
+	failAll := func(err error) (map[string]*UserCodeState, map[string]error) {
+		for _, id := range lockIDs {
+			errs[id] = err
+		}
+		return states, errs
+	}
+
+	say("Asking Home Assistant which Z-Wave node each lock is")
+	haLocks, err := m.haClient.GetLocks(ctx)
+	if err != nil {
+		return failAll(fmt.Errorf("getting HA locks: %w", err))
+	}
+	nodeByEntity := map[string]int{}
+	for _, l := range haLocks {
+		if l.Attributes.NodeID != nil {
+			nodeByEntity[l.EntityID] = *l.Attributes.NodeID
+		}
+	}
+	nodeOf := map[string]int{}
+	var nodes []int
+	for _, id := range lockIDs {
+		lk, err := m.lockRepo.GetByID(ctx, id)
+		if err != nil || lk == nil {
+			errs[id] = fmt.Errorf("lock %s not found", id)
+			continue
+		}
+		n, ok := nodeByEntity[lk.EntityID]
+		if !ok {
+			errs[id] = fmt.Errorf("%s has no Z-Wave node ID", lk.EntityID)
+			continue
+		}
+		nodeOf[id] = n
+		nodes = append(nodes, n)
+	}
+	if len(nodes) == 0 {
+		return states, errs
+	}
+
+	say("Reading cached user codes from Z-Wave JS")
+	byNode, err := m.zwaveClient.CachedUserCodeStates(ctx, nodes)
+	if err != nil {
+		for id := range nodeOf {
+			errs[id] = err
+		}
+		return states, errs
+	}
+	for id, n := range nodeOf {
+		if st, ok := byNode[n]; ok && st.NotReady {
+			errs[id] = fmt.Errorf("node %d: %w", n, ErrNodeNotReady)
+		} else if ok {
+			states[id] = st
+		} else {
+			errs[id] = fmt.Errorf("node %d not found in Z-Wave JS", n)
+		}
+	}
+	return states, errs
+}
+
+// SetPinLength writes a lock's user code length setting and returns the length
+// the lock reports afterwards. On Schlage/Allegion locks this deletes every
+// user code on the lock.
+func (m *Manager) SetPinLength(ctx context.Context, lockID string, length int) (int, error) {
+	st, err := m.UserCodeState(ctx, lockID)
+	if err != nil {
+		return 0, err
+	}
+	if !st.HasPinLengthParam || st.PinLengthParam == 0 {
+		return 0, fmt.Errorf("this lock has no PIN length setting")
+	}
+	nodeID, err := m.NodeIDForLock(ctx, lockID)
+	if err != nil {
+		return 0, err
+	}
+	return m.zwaveClient.SetConfigParam(ctx, nodeID, st.PinLengthParam, length)
+}
+
+// PINNotifier is told when a PIN write or clear on a lock finishes.
+// kind is "guest" or "static"; op is "set" or "clear".
+type PINNotifier interface {
+	PINResult(kind, pinID, lockID, op string, err error)
+	Failure(title, message string)
+}
+
+// SetNotifier sets who is told about guest PIN writes.
+func (m *Manager) SetNotifier(n PINNotifier) { m.notifier = n }
+
+// NotifyServices lists Home Assistant's notify services.
+func (m *Manager) NotifyServices(ctx context.Context) ([]string, error) {
+	return m.haClient.NotifyServices(ctx)
+}
+
+// Notify sends a Home Assistant notification.
+func (m *Manager) Notify(ctx context.Context, service, title, message string) error {
+	return m.haClient.Notify(ctx, service, title, message)
 }

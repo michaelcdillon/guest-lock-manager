@@ -45,7 +45,7 @@ func (p *Parser) FetchAndParse(url string) ([]models.CalendarEvent, error) {
 func (p *Parser) Parse(r io.Reader) ([]models.CalendarEvent, error) {
 	var events []models.CalendarEvent
 	var currentEvent *models.CalendarEvent
-	var currentField string
+	var currentField, currentParams string
 	var multilineValue strings.Builder
 
 	scanner := bufio.NewScanner(r)
@@ -62,7 +62,7 @@ func (p *Parser) Parse(r io.Reader) ([]models.CalendarEvent, error) {
 
 		// Process previous multiline field
 		if currentField != "" && currentEvent != nil {
-			p.setEventField(currentEvent, currentField, multilineValue.String())
+			p.setEventField(currentEvent, currentField, currentParams, multilineValue.String())
 			currentField = ""
 			multilineValue.Reset()
 		}
@@ -76,8 +76,11 @@ func (p *Parser) Parse(r io.Reader) ([]models.CalendarEvent, error) {
 		field := line[:colonIdx]
 		value := line[colonIdx+1:]
 
-		// Handle property parameters (e.g., DTSTART;VALUE=DATE:20231215)
+		// Handle property parameters (e.g., DTSTART;VALUE=DATE:20231215,
+		// DTSTART;TZID=America/Denver:20231215T150000).
+		params := ""
 		if semicolonIdx := strings.Index(field, ";"); semicolonIdx != -1 {
+			params = field[semicolonIdx+1:]
 			field = field[:semicolonIdx]
 		}
 
@@ -97,6 +100,7 @@ func (p *Parser) Parse(r io.Reader) ([]models.CalendarEvent, error) {
 		case "UID", "SUMMARY", "DESCRIPTION", "LOCATION", "DTSTART", "DTEND":
 			if currentEvent != nil {
 				currentField = field
+				currentParams = params
 				multilineValue.WriteString(value)
 			}
 		}
@@ -110,7 +114,7 @@ func (p *Parser) Parse(r io.Reader) ([]models.CalendarEvent, error) {
 }
 
 // setEventField sets a field on a CalendarEvent.
-func (p *Parser) setEventField(event *models.CalendarEvent, field, value string) {
+func (p *Parser) setEventField(event *models.CalendarEvent, field, params, value string) {
 	// Unescape common iCal escape sequences
 	value = strings.ReplaceAll(value, "\\n", "\n")
 	value = strings.ReplaceAll(value, "\\,", ",")
@@ -127,29 +131,35 @@ func (p *Parser) setEventField(event *models.CalendarEvent, field, value string)
 	case "LOCATION":
 		event.Location = value
 	case "DTSTART":
-		event.Start = p.parseDateTime(value)
+		event.Start = p.parseDateTime(value, params)
 	case "DTEND":
-		event.End = p.parseDateTime(value)
+		event.End = p.parseDateTime(value, params)
 	}
 }
 
-// parseDateTime parses an iCal date/time value.
-func (p *Parser) parseDateTime(value string) time.Time {
-	// Common iCal date formats
-	formats := []string{
-		"20060102T150405Z",     // UTC datetime
-		"20060102T150405",      // Local datetime
-		"20060102",             // Date only
-		"2006-01-02T15:04:05Z", // ISO 8601 with dashes
-		"2006-01-02",           // ISO 8601 date
+// parseDateTime parses an iCal date/time value. Dates (Airbnb/VRBO bookings
+// are all-day) and floating times are in the add-on's local time zone, times
+// with a TZID in that zone, and times ending in Z in UTC.
+func (p *Parser) parseDateTime(value, params string) time.Time {
+	value = strings.TrimSpace(value)
+	loc := time.Local
+	for _, kv := range strings.Split(params, ";") {
+		if strings.HasPrefix(strings.ToUpper(kv), "TZID=") {
+			if l, err := time.LoadLocation(strings.Trim(kv[5:], `"`)); err == nil {
+				loc = l
+			}
+		}
 	}
-
-	for _, format := range formats {
+	for _, format := range []string{"20060102T150405Z", "2006-01-02T15:04:05Z"} {
 		if t, err := time.Parse(format, value); err == nil {
 			return t
 		}
 	}
-
+	for _, format := range []string{"20060102T150405", "20060102", "2006-01-02"} {
+		if t, err := time.ParseInLocation(format, value, loc); err == nil {
+			return t
+		}
+	}
 	return time.Time{}
 }
 
@@ -175,6 +185,3 @@ func FilterByDateRange(events []models.CalendarEvent, start, end time.Time) []mo
 	}
 	return filtered
 }
-
-
-

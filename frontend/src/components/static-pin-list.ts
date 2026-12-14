@@ -4,7 +4,7 @@
  * Displays and manages static/recurring PINs for service personnel.
  */
 
-import { api, type Lock, type StaticPin, type StaticPinLock } from '../services/api';
+import { api, type Lock, type StaticPin, type StaticPinLock, type VerifyResult, pinLengthText, requiredPinLength } from '../services/api';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -85,28 +85,37 @@ export async function StaticPinList(): Promise<string> {
                     </div>
                     <div class="mb-3">
                       <label class="form-label" for="pinCode">PIN Code</label>
-                      <input type="text" class="form-control" id="pinCode" 
+                      <input type="text" class="form-control" id="pinCode" inputmode="numeric"
                              placeholder="4-8 digits" pattern="[0-9]{4,8}" required>
+                      <div class="form-text">Must match the PIN length of every selected lock (shown next to each lock).</div>
                     </div>
-                  <div class="mb-3">
-                    <label class="form-label" for="pinSlot">Slot Number</label>
-                    <input type="number" class="form-control" id="pinSlot" min="1" max="50" value="1">
-                    <div class="form-text">PIN slot to program on each managed lock.</div>
-                  </div>
                     <div class="mb-3">
                       <label class="form-label">Locks</label>
                       ${locks.length === 0 ? `
                         <div class="form-text text-warning">No managed locks yet. Discover locks on the Locks page first.</div>
                       ` : locks.map(l => `
-                        <div class="form-check">
-                          <input class="form-check-input lock-check" type="checkbox"
-                                 id="lock-${esc(l.id)}" value="${esc(l.id)}">
+                        <div class="form-check d-flex flex-wrap align-items-start gap-2 mb-2">
+                          <input class="form-check-input lock-check mt-2" type="checkbox"
+                                 id="lock-${esc(l.id)}" value="${esc(l.id)}"
+                                 data-name="${esc(l.name)}" data-pin-length="${requiredPinLength(l)}"
+                                 ${l.static_eligible === false ? 'disabled' : ''}>
                           <label class="form-check-label" for="lock-${esc(l.id)}">
-                            ${esc(l.name)} <small class="text-muted">(${l.total_slots} slots${l.online ? '' : ', offline'})</small>
+                            ${esc(l.name)} <small class="text-muted">(${l.total_slots} slots${l.pin_length ? `, ${esc(pinLengthText(l))}` : ''}${l.online ? '' : ', offline'})</small>
+                            ${l.static_eligible === false ? `<div class="form-text text-danger">${esc(l.eligibility_note || 'Not eligible for static PINs')}</div>` : ''}
                           </label>
+                          ${l.static_eligible === false ? '' : `
+                          <div class="ms-auto d-flex align-items-center gap-1">
+                            <label class="small text-muted" for="slot-${esc(l.id)}">Slot</label>
+                            <input type="number" class="form-control form-control-sm lock-slot" style="width:5rem"
+                                   id="slot-${esc(l.id)}" data-lock="${esc(l.id)}" min="1" max="${l.total_slots}"
+                                   data-gs="${l.guest_range_start ?? 0}" data-ge="${l.guest_range_end ?? 0}" disabled>
+                          </div>
+                          <div class="w-100 form-text lock-slot-note mt-0" id="slotnote-${esc(l.id)}"></div>`}
                         </div>
                       `).join('')}
-                      <div class="form-text">The PIN is programmed into the slot above on each selected lock.</div>
+                      <div class="form-text">Each lock gets the first free slot outside the guest range; change it if you
+                        want a particular slot. Taken slots are flagged.
+                        <a href="#slot-map" data-page="slot-map" data-bs-dismiss="modal">See every slot</a>.</div>
                     </div>
                     <div class="form-check mb-3">
                       <input class="form-check-input" type="checkbox" id="alwaysActive">
@@ -152,8 +161,11 @@ export async function StaticPinList(): Promise<string> {
 /**
  * Render all PIN cards (also used to refresh them in place).
  */
+/** Cards ordered by slot number (PINs without one last, then by name). */
 export function renderPinCards(pins: StaticPin[]): string {
-  return pins.map(pin => renderPinCard(pin)).join('');
+  return [...pins]
+    .sort((a, b) => (a.slot_number ?? Infinity) - (b.slot_number ?? Infinity) || a.name.localeCompare(b.name))
+    .map(pin => renderPinCard(pin)).join('');
 }
 
 /**
@@ -226,8 +238,6 @@ function renderCardBody(pin: StaticPin, interactive: boolean): string {
     ? 'Always Active' 
     : formatSchedule(pin.schedules || []);
 
-  const slotText = pin.slot_number ? `Slot ${pin.slot_number}` : 'Slot not set';
-
   return `
       <div class="card h-100 ${!pin.enabled ? 'opacity-50' : ''}">
         <div class="card-header d-flex justify-content-between align-items-center">
@@ -243,14 +253,19 @@ function renderCardBody(pin: StaticPin, interactive: boolean): string {
           <div class="mb-3">
             <small class="text-muted d-block">Schedule</small>
             <span>${scheduleText}</span>
+            ${pin.enabled && !pin.always_active ? `<div class="small mt-1">${pin.active_now
+              ? `<span class="badge bg-success">⏰ On the locks now</span> <span class="text-muted">until ${esc(nextChange(pin, false))}</span>`
+              : `<span class="badge bg-secondary">⏰ Scheduled · off the locks now</span>
+                 <div class="text-muted mt-1">The code is put on the locks at ${esc(nextChange(pin, true))} and removed when the window ends. It won't open the door before then.</div>`}</div>` : ''}
           </div>
           <div class="mb-3">
-            <small class="text-muted d-block">Slot</small>
-            <span>${slotText}</span>
-          </div>
-          <div class="mb-3">
-            <small class="text-muted d-block">Locks</small>
-            ${renderLocks(pin.locks || [])}
+            <div class="d-flex justify-content-between align-items-center">
+              <small class="text-muted">Locks</small>
+              ${interactive && (pin.locks || []).length ? `<button type="button" class="btn btn-link btn-sm p-0" id="verify-btn-${esc(pin.id)}"
+                  onclick="verifyPin('${esc(pin.id)}')"
+                  title="Read this PIN's slot back from each lock to check the code is really there (wakes the locks)">🔄 Check locks</button>` : ''}
+            </div>
+            ${renderLocks(pin.locks || [], interactive ? pin.id : '', scheduledOff(pin) ? nextChange(pin, true) : '')}
           </div>
           ${!interactive ? '' : `<div class="d-flex gap-2">
             <button class="btn btn-sm btn-outline-primary flex-grow-1"
@@ -280,7 +295,52 @@ function renderCardBody(pin: StaticPin, interactive: boolean): string {
 /**
  * Render a PIN's lock assignments with their sync status.
  */
-function renderLocks(locks: StaticPinLock[]): string {
+/** Results of the last "Check locks" per PIN|lock, kept across re-renders. */
+export const verifyResults = new Map<string, VerifyResult>();
+
+const verifyText: Record<VerifyResult['result'], [string, string]> = {
+  ok: ['text-success', '✓ On the lock'],
+  empty_ok: ['text-success', '✓ Empty, as scheduled (not on the lock until the schedule starts)'],
+  hidden: ['text-success', '✓ Slot holds a code'],
+  missing: ['text-danger', '✗ Missing'],
+  different: ['text-danger', '✗ Different code'],
+  should_be_empty: ['text-danger', '✗ Should be empty'],
+  not_written: ['text-muted', 'Not written yet'],
+  unreadable: ['text-warning', "Couldn't read"],
+};
+
+/** A scheduled PIN that is outside its window right now. */
+function scheduledOff(pin: StaticPin): boolean {
+  return pin.enabled && !pin.always_active && !pin.active_now && !pin.deleting;
+}
+
+const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/** When the schedule next starts (start=true) or the current window ends, e.g. "Tue 8:00 AM". */
+export function nextChange(pin: StaticPin, start: boolean): string {
+  const now = new Date();
+  const minsNow = now.getDay() * 1440 + now.getHours() * 60 + now.getMinutes();
+  let best: number | null = null;
+  for (const s of pin.schedules || []) {
+    const [h, m] = (start ? s.start_time : s.end_time).split(':').map(Number);
+    let t = s.day_of_week * 1440 + h * 60 + m;
+    // An end at or before the start is on the next day.
+    if (!start) {
+      const [sh, sm] = s.start_time.split(':').map(Number);
+      if (h * 60 + m <= sh * 60 + sm) t += 1440;
+    }
+    let d = t - minsNow;
+    while (d <= 0) d += 7 * 1440;
+    if (best === null || d < best) best = d;
+  }
+  if (best === null) return 'its next scheduled time';
+  const at = new Date(now.getTime() + best * 60000);
+  const time = at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const sameDay = at.toDateString() === now.toDateString();
+  return sameDay ? `${time} today` : `${SHORT_DAYS[at.getDay()]} ${time}`;
+}
+
+function renderLocks(locks: StaticPinLock[], pinId = '', offUntil = ''): string {
   if (locks.length === 0) {
     return '<span class="text-warning">Not assigned to any lock</span>';
   }
@@ -291,17 +351,37 @@ function renderLocks(locks: StaticPinLock[]): string {
   };
   return locks.map(l => {
     const busy = !!l.phase || l.removing;
-    const cls = busy ? 'bg-info text-dark' : (badge[l.sync_status] || 'bg-secondary');
-    const label = l.removing && !l.phase ? 'removing' : (l.phase ? lockStepText(l, false) : l.sync_status);
+    const cls0 = busy ? 'bg-info text-dark' : (badge[l.sync_status] || 'bg-secondary');
+    let label = l.removing && !l.phase ? 'removing' : (l.phase ? lockStepText(l, false) : l.sync_status);
+    let scheduledCls = '';
+    if (offUntil && !busy && l.sync_status === 'synced' && !l.mismatch) {
+      label = `⏰ off until ${offUntil}`;
+      scheduledCls = 'bg-secondary';
+    }
     const title = l.last_error ? 'Error: ' + l.last_error : (l.last_synced_at ? 'Last synced ' + l.last_synced_at : '');
     return `
     <div class="d-flex justify-content-between align-items-center gap-2 py-1">
       <span>${esc(l.lock_name)} <small class="text-muted">· slot ${l.slot_number}</small></span>
-      <span class="badge ${cls}" style="white-space: normal; text-align: right" title="${esc(title)}">
-        ${busy ? '<span class="spinner-border spinner-border-sm me-1" style="width: 0.7rem; height: 0.7rem" aria-hidden="true"></span>' : ''}${esc(label)}
+      <span class="badge ${scheduledCls || cls0}" style="white-space: normal; text-align: right" title="${esc(title)}">
+        ${busy ? '<span class="spinner-border spinner-border-sm me-1" style="width: 0.7rem; height: 0.7rem" aria-hidden="true"></span>' : ''}${esc(l.mismatch && !busy ? 'mismatch' : label)}
       </span>
-    </div>`;
+    </div>${pinId ? renderVerifyLine(pinId, l) : ''}`;
   }).join('');
+}
+
+/** The "Check locks" result and Re-write action under a lock line. */
+function renderVerifyLine(pinId: string, l: StaticPinLock): string {
+  const r = verifyResults.get(`${pinId}|${l.lock_id}`);
+  if (!r && !l.mismatch) return '';
+  const [cls, text] = r ? verifyText[r.result] : ['text-danger', '✗ Mismatch'];
+  const detail = r?.detail || l.mismatch || '';
+  return `<div class="small ps-2 pb-1 d-flex flex-wrap align-items-center gap-2">
+    <span class="${cls}" title="${esc(detail)}">${esc(text)}</span>
+    <span class="text-muted">${esc(r && r.result !== 'ok' ? detail : '')}</span>
+    ${l.mismatch && !l.phase ? `<button type="button" class="btn btn-sm btn-outline-warning py-0"
+        data-pin="${esc(pinId)}" data-lock="${esc(l.lock_id)}" data-lock-name="${esc(l.lock_name)}" data-slot="${l.slot_number}"
+        onclick="rewritePin(this.dataset.pin, this.dataset.lock, this.dataset.lockName, Number(this.dataset.slot))">Re-write</button>` : ''}
+  </div>`;
 }
 
 /**

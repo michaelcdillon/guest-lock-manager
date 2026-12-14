@@ -20,6 +20,7 @@ type CreateCalendarRequest struct {
 	URL             string `json:"url"`
 	SyncIntervalMin int    `json:"sync_interval_min"`
 	Enabled         bool   `json:"enabled"`
+	CodeMethod      string `json:"code_method"`
 }
 
 type CalendarResponse struct {
@@ -31,6 +32,7 @@ type CalendarResponse struct {
 	SyncStatus      string  `json:"sync_status"`
 	SyncError       *string `json:"sync_error,omitempty"`
 	Enabled         bool    `json:"enabled"`
+	CodeMethod      string  `json:"code_method"`
 }
 
 // ListCalendars returns all calendar subscriptions.
@@ -39,7 +41,7 @@ func ListCalendars(db *storage.DB) http.HandlerFunc {
 		ctx := r.Context()
 
 		rows, err := db.QueryContext(ctx, `
-			SELECT id, name, url, sync_interval_min, last_sync_at, sync_status, sync_error, enabled
+			SELECT id, name, url, sync_interval_min, last_sync_at, sync_status, sync_error, enabled, code_method
 			FROM calendar_subscriptions ORDER BY name
 		`)
 		if err != nil {
@@ -51,7 +53,7 @@ func ListCalendars(db *storage.DB) http.HandlerFunc {
 		var calendars []CalendarResponse
 		for rows.Next() {
 			var c CalendarResponse
-			if err := rows.Scan(&c.ID, &c.Name, &c.URL, &c.SyncIntervalMin, &c.LastSyncAt, &c.SyncStatus, &c.SyncError, &c.Enabled); err != nil {
+			if err := rows.Scan(&c.ID, &c.Name, &c.URL, &c.SyncIntervalMin, &c.LastSyncAt, &c.SyncStatus, &c.SyncError, &c.Enabled, &c.CodeMethod); err != nil {
 				middleware.WriteError(w, http.StatusInternalServerError, middleware.ErrInternalError, "Failed to scan calendar")
 				return
 			}
@@ -81,6 +83,13 @@ func CreateCalendar(db *storage.DB, scheduler *calendar.Scheduler) http.HandlerF
 			return
 		}
 
+		if req.CodeMethod == "" {
+			req.CodeMethod = calendar.CodeMethodPhone
+		}
+		if !calendar.ValidCodeMethod(req.CodeMethod) {
+			middleware.WriteError(w, http.StatusBadRequest, middleware.ErrValidation, "code_method must be phone, dates, confirmation or random")
+			return
+		}
 		if req.SyncIntervalMin < 5 {
 			req.SyncIntervalMin = 15
 		}
@@ -89,9 +98,9 @@ func CreateCalendar(db *storage.DB, scheduler *calendar.Scheduler) http.HandlerF
 		ctx := r.Context()
 
 		_, err := db.ExecContext(ctx, `
-			INSERT INTO calendar_subscriptions (id, name, url, sync_interval_min, enabled)
-			VALUES (?, ?, ?, ?, ?)
-		`, id, req.Name, req.URL, req.SyncIntervalMin, req.Enabled)
+			INSERT INTO calendar_subscriptions (id, name, url, sync_interval_min, enabled, code_method)
+			VALUES (?, ?, ?, ?, ?, ?)
+		`, id, req.Name, req.URL, req.SyncIntervalMin, req.Enabled, req.CodeMethod)
 
 		if err != nil {
 			middleware.WriteError(w, http.StatusInternalServerError, middleware.ErrInternalError, "Failed to create calendar")
@@ -132,9 +141,9 @@ func GetCalendar(db *storage.DB) http.HandlerFunc {
 
 		var c CalendarResponse
 		err := db.QueryRowContext(ctx, `
-			SELECT id, name, url, sync_interval_min, last_sync_at, sync_status, sync_error, enabled
+			SELECT id, name, url, sync_interval_min, last_sync_at, sync_status, sync_error, enabled, code_method
 			FROM calendar_subscriptions WHERE id = ?
-		`, id).Scan(&c.ID, &c.Name, &c.URL, &c.SyncIntervalMin, &c.LastSyncAt, &c.SyncStatus, &c.SyncError, &c.Enabled)
+		`, id).Scan(&c.ID, &c.Name, &c.URL, &c.SyncIntervalMin, &c.LastSyncAt, &c.SyncStatus, &c.SyncError, &c.Enabled, &c.CodeMethod)
 
 		if err != nil {
 			middleware.WriteError(w, http.StatusNotFound, middleware.ErrNotFound, "Calendar not found")
@@ -195,6 +204,18 @@ func DeleteCalendar(db *storage.DB, scheduler *calendar.Scheduler) http.HandlerF
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := mux.Vars(r)["id"]
 		ctx := r.Context()
+
+		// Its guests' codes would be left on the locks when their PINs are
+		// deleted with the calendar: queue those slots to be cleared (the
+		// slot-clear queue retries and shows them on Lock PIN Management).
+		if _, err := db.ExecContext(ctx, `
+			INSERT OR IGNORE INTO lock_slot_clears (lock_id, slot_number, status)
+			SELECT gpl.lock_id, gpl.slot_number, 'pending' FROM guest_pin_locks gpl
+			JOIN guest_pins gp ON gp.id = gpl.guest_pin_id
+			WHERE gp.calendar_id = ? AND gpl.applied_code IS NOT NULL AND gpl.sync_status != 'removed'`, id); err != nil {
+			middleware.WriteError(w, http.StatusInternalServerError, middleware.ErrInternalError, "Failed to queue guest code removal")
+			return
+		}
 
 		result, err := db.ExecContext(ctx, "DELETE FROM calendar_subscriptions WHERE id = ?", id)
 		if err != nil {
@@ -338,5 +359,32 @@ func UpdateCalendarLocks(db *storage.DB) http.HandlerFunc {
 		}
 
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// SetCalendarCodeMethod sets how a calendar makes guest codes and re-syncs it
+// so bookings that haven't started get codes by the new method.
+func SetCalendarCodeMethod(sync *calendar.SyncService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Method string `json:"code_method"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			middleware.WriteError(w, http.StatusBadRequest, middleware.ErrBadRequest, "Invalid request body")
+			return
+		}
+		id := mux.Vars(r)["id"]
+		if err := sync.SetCodeMethod(r.Context(), id, req.Method); err != nil {
+			middleware.WriteError(w, http.StatusBadRequest, middleware.ErrValidation, err.Error())
+			return
+		}
+		res, err := sync.SyncCalendar(r.Context(), id)
+		out := map[string]any{"code_method": req.Method}
+		if err != nil {
+			out["sync_error"] = err.Error()
+		} else {
+			out["pins_updated"] = res.PINsUpdated
+		}
+		writeJSON(w, http.StatusOK, out)
 	}
 }

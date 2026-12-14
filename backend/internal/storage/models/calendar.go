@@ -54,6 +54,3 @@ type CalendarSyncResult struct {
 	Error        error     `json:"-"`
 	SyncedAt     time.Time `json:"synced_at"`
 }
-
-
-
