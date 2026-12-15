@@ -1,0 +1,6 @@
+# Home Assistant add-on repository.
+# Add https://github.com/michaelcdillon/guest-lock-manager under
+# Settings → Add-ons → Add-on Store → ⋮ → Repositories.
+name: "Guest Lock PIN Manager"
+url: "https://github.com/michaelcdillon/guest-lock-manager"
+maintainer: "michaelcdillon"

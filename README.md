@@ -42,10 +42,17 @@ A Home Assistant addon that automates door lock PIN management for short-term re
 
 ### Installation
 
-1. Add the repository to your Home Assistant addon store
-2. Install "Guest Lock PIN Manager"
-3. Start the addon
-4. Open the web UI via the sidebar
+1. In Home Assistant go to **Settings → Add-ons → Add-on Store → ⋮ → Repositories**
+   and add `https://github.com/michaelcdillon/guest-lock-manager`
+2. Install **Guest Lock PIN Manager**. Home Assistant builds it on the box from
+   the `Dockerfile`; the first build takes a few minutes (longer on a Raspberry Pi)
+3. In the add-on's **Configuration** tab check `zwave_js_ui_ws_url`. The default
+   `ws://localhost:3000` works when the Z-Wave JS (or Z-Wave JS UI) server's
+   port 3000 is exposed on the host; otherwise use the address it listens on.
+   The startup log says whether it is reachable
+4. Start the add-on and open **Guest Locks** in the sidebar
+
+Updates appear in Home Assistant when `version` in `config.yaml` is raised.
 
 ### Configure a Calendar
 
