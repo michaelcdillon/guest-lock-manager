@@ -2,7 +2,7 @@
 # https://developers.home-assistant.io/docs/add-ons/configuration
 
 name: "Guest Lock PIN Manager"
-version: "0.1.0"
+version: "0.1.1"
 slug: "guest-lock-manager"
 description: "Automate door lock PINs for short-term rental guests via calendar integration"
 url: "https://github.com/michaelcdillon/guest-lock-manager"
@@ -27,7 +27,8 @@ webui: "http://[HOST]:[PORT:8099]/"
 
 # Panel configuration
 panel_icon: "mdi:lock-smart"
-panel_title: "Guest Locks"
+panel_title: "Guest Lock Manager"
+panel_admin: false
 
 # Host network access for Z-Wave JS UI WebSocket and Zigbee2MQTT MQTT client
 host_network: true
