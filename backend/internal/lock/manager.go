@@ -77,13 +77,22 @@ type pinWriter interface {
 type haPinWriter struct {
 	client   *HAClient
 	entityID string
+	// zwave sends the Z-Wave JS integration's services instead of the
+	// generic lock.* ones, which Home Assistant core does not provide.
+	zwave bool
 }
 
 func (w haPinWriter) Set(ctx context.Context, slot int, code string) error {
+	if w.zwave {
+		return w.client.SetZWaveUserCode(ctx, w.entityID, slot, code)
+	}
 	return w.client.SetUserCode(ctx, w.entityID, slot, code)
 }
 
 func (w haPinWriter) Clear(ctx context.Context, slot int) error {
+	if w.zwave {
+		return w.client.ClearZWaveUserCode(ctx, w.entityID, slot)
+	}
 	return w.client.ClearUserCode(ctx, w.entityID, slot)
 }
 
@@ -193,13 +202,16 @@ func (m *Manager) flushBatch() {
 		primary := pinWriter(haWriter)
 		var fallback pinWriter
 
-		// Prefer direct Z-Wave if we have a node_id, even if HA flags don't show code support.
+		// A node_id only comes from a zwave_js device in the HA registry, so it
+		// alone marks the lock as Z-Wave. The stored protocol is a guess from
+		// entity names and can be "unknown" for a Z-Wave lock (for example
+		// lock.back_door_2 whose node status sensor is sensor.back_door_node_status);
+		// reads already go by node_id alone, so writes do too.
 		if entity, ok := stateMap[lock.EntityID]; ok && entity.Attributes.NodeID != nil {
-			if lock.DirectIntegration != nil && *lock.DirectIntegration == string(models.DirectZWaveJSUI) || lock.Protocol == string(models.ProtocolZWave) {
-				primary = zwavePinWriter{client: m.zwaveClient, nodeID: *entity.Attributes.NodeID}
-				fallback = haWriter
-				log.Printf("Lock %s (%s): using direct zwave_js_ui with node_id=%d (fallback=home_assistant)", lockID, lock.EntityID, *entity.Attributes.NodeID)
-			}
+			haWriter.zwave = true
+			primary = zwavePinWriter{client: m.zwaveClient, nodeID: *entity.Attributes.NodeID}
+			fallback = haWriter
+			log.Printf("Lock %s (%s): using direct zwave_js_ui with node_id=%d (stored protocol=%s, fallback=home_assistant zwave_js)", lockID, lock.EntityID, *entity.Attributes.NodeID, lock.Protocol)
 		} else if lock.DirectIntegration != nil && *lock.DirectIntegration == string(models.DirectZWaveJSUI) {
 			log.Printf("Direct integration requested but node_id missing for lock %s (%s); using HA", lockID, lock.EntityID)
 		}

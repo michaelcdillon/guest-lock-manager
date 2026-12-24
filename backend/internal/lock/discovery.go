@@ -84,9 +84,14 @@ func (d *Discovery) DiscoverLocks(ctx context.Context) ([]DiscoveredLock, error)
 			DirectIntegration: directIntegration,
 		}
 
-		// If protocol unknown but node status sensor exists, assume zwave
-		if lock.Protocol == "unknown" && nodeOnline != nil {
+		// A node_id comes from a zwave_js device in the HA registry, which is
+		// conclusive; a node status sensor named after the entity is a weaker hint.
+		if lock.Protocol == "unknown" && (lock.NodeID != nil || nodeOnline != nil) {
 			lock.Protocol = "zwave"
+		}
+		if lock.Protocol == "zwave" && lock.DirectIntegration == nil && zwaveAvailable {
+			val := "zwave_js_ui"
+			lock.DirectIntegration = &val
 		}
 
 		log.Printf("Discovered lock: entity=%s name=%s protocol=%s node_id=%v supports_pin=%v battery=%v direct=%v online=%v state=%s",

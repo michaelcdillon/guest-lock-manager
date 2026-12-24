@@ -102,6 +102,23 @@ func (c *HAClient) ClearUserCode(ctx context.Context, entityID string, slot int)
 	return c.callService(ctx, "lock", "clear_usercode", data)
 }
 
+// SetZWaveUserCode sets a user code through the Z-Wave JS integration.
+func (c *HAClient) SetZWaveUserCode(ctx context.Context, entityID string, slot int, code string) error {
+	return c.callService(ctx, "zwave_js", "set_lock_usercode", map[string]any{
+		"entity_id": entityID,
+		"code_slot": slot,
+		"usercode":  code,
+	})
+}
+
+// ClearZWaveUserCode clears a user code through the Z-Wave JS integration.
+func (c *HAClient) ClearZWaveUserCode(ctx context.Context, entityID string, slot int) error {
+	return c.callService(ctx, "zwave_js", "clear_lock_usercode", map[string]any{
+		"entity_id": entityID,
+		"code_slot": slot,
+	})
+}
+
 // getStates retrieves all entity states from Home Assistant.
 func (c *HAClient) getStates(ctx context.Context) ([]LockEntity, error) {
 	req, err := c.newRequest(ctx, "GET", "/api/states", nil)
