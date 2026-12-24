@@ -2,6 +2,7 @@ package calendar
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log"
 	"strings"
@@ -583,6 +584,7 @@ func (s *SyncService) AssignUpcoming(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	s.releaseStaleSlots(ctx, policy, locks)
 	rows, err := s.db.QueryContext(ctx, `SELECT id, pin_code, COALESCE(event_summary, '') FROM guest_pins
 		WHERE cancelled = 0 AND status != 'expired' AND valid_from <= ? AND valid_until > ? ORDER BY valid_from`,
 		now.Add(SlotLead).UTC(), now.UTC())
@@ -635,6 +637,43 @@ func (s *SyncService) AssignUpcoming(ctx context.Context) (int, error) {
 		}
 	}
 	return added, nil
+}
+
+// releaseStaleSlots drops slot assignments that no longer fit the guest
+// settings so AssignUpcoming can give them a fitting slot: the slot is
+// outside the lock's guest range (the range was changed), or the lock no
+// longer takes guest codes. Only assignments of stays that haven't started
+// and were never written are released; a code on a lock, or one being
+// written for an active stay, stays where it is.
+func (s *SyncService) releaseStaleSlots(ctx context.Context, policy *storage.GuestPolicy, locks []models.ManagedLock) {
+	rng := storage.LoadGuestRange(ctx, s.db)
+	for _, l := range locks {
+		var res sql.Result
+		var err error
+		lo, hi, inRange := rng.For(l.TotalSlots)
+		eligible := true
+		if e, ok := policy.Locks[l.ID]; ok && !e.Guest {
+			eligible = false
+		}
+		const unwritten = `DELETE FROM guest_pin_locks WHERE lock_id = ? AND applied_code IS NULL AND sync_status != 'removed'
+			AND guest_pin_id IN (SELECT id FROM guest_pins WHERE status = 'pending')`
+		if !eligible || !inRange {
+			res, err = s.db.ExecContext(ctx, unwritten, l.ID)
+		} else {
+			res, err = s.db.ExecContext(ctx, unwritten+` AND (slot_number < ? OR slot_number > ?)`, l.ID, lo, hi)
+		}
+		if err != nil {
+			log.Printf("Guest slots on %s: releasing slots outside the guest range: %v", l.Name, err)
+			continue
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			if eligible && inRange {
+				log.Printf("Guest slots on %s: released %d unwritten slot(s) outside guest range %d-%d; reassigning", l.Name, n, lo, hi)
+			} else {
+				log.Printf("Guest slots on %s: released %d unwritten slot(s); the lock no longer takes guest codes", l.Name, n)
+			}
+		}
+	}
 }
 
 // AssignExistingGuests is called when a lock is opted in to guest codes.

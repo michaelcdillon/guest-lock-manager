@@ -175,3 +175,78 @@ func TestSyncTimesAndCancellation(t *testing.T) {
 		t.Error("method change replaced a code set by hand")
 	}
 }
+
+// A guest range change moves upcoming stays whose slots weren't written yet;
+// a slot that already holds a code stays put.
+func TestGuestRangeChangeMovesUnwrittenSlots(t *testing.T) {
+	ctx := context.Background()
+	db, err := storage.NewDB(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.RunMigrations(db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO managed_locks (id, entity_id, name, protocol, total_slots, pin_length, pin_length_source, guest_enabled)
+		VALUES ('L1', 'lock.front', 'Front', 'zwave', 30, 6, 'config', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	f := &feed{}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	day := time.Now().AddDate(0, 0, 10)
+	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.Local)
+	f.set(booking("A", day, day.AddDate(0, 0, 2)), booking("B", day.AddDate(0, 0, 3), day.AddDate(0, 0, 5)))
+
+	calRepo := storage.NewCalendarRepository(db)
+	cal := &models.CalendarSubscription{Name: "Airbnb", URL: srv.URL, SyncIntervalMin: 15, Enabled: true}
+	if err := calRepo.Create(ctx, cal); err != nil {
+		t.Fatal(err)
+	}
+	guests := storage.NewGuestPINRepository(db)
+	s := NewSyncService(db, calRepo, guests, storage.NewLockRepository(db), "15:00", "11:00")
+	if _, err := s.SyncCalendar(ctx, cal.ID); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := guests.GetByEventUID(ctx, cal.ID, "A")
+	b, _ := guests.GetByEventUID(ctx, cal.ID, "B")
+	if a == nil || b == nil {
+		t.Fatal("bookings not created")
+	}
+	// Both stays start within the slot lead time but haven't started.
+	if _, err := db.Exec(`UPDATE guest_pins SET valid_from = ?, status = 'pending'`, time.Now().Add(time.Hour).UTC()); err != nil {
+		t.Fatal(err)
+	}
+	slotOf := func(id string) int {
+		var n int
+		_ = db.QueryRow(`SELECT slot_number FROM guest_pin_locks WHERE guest_pin_id = ? AND lock_id = 'L1' AND sync_status != 'removed'`, id).Scan(&n)
+		return n
+	}
+
+	if err := storage.SaveGuestRange(ctx, db, 1, 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AssignUpcoming(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if slotOf(a.ID) != 1 || slotOf(b.ID) != 2 {
+		t.Fatalf("initial slots A=%d B=%d, want 1 and 2", slotOf(a.ID), slotOf(b.ID))
+	}
+	// B's code is already on the lock.
+	if _, err := db.Exec(`UPDATE guest_pin_locks SET applied_code = '123456', sync_status = 'synced' WHERE guest_pin_id = ?`, b.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := storage.SaveGuestRange(ctx, db, 21, 30); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AssignUpcoming(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := slotOf(a.ID); got != 21 {
+		t.Errorf("unwritten stay A is in slot %d after the range change, want 21", got)
+	}
+	if got := slotOf(b.ID); got != 2 {
+		t.Errorf("written stay B moved to slot %d, want it to stay in 2", got)
+	}
+}

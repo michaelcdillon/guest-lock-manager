@@ -118,18 +118,18 @@ func NewRouterWithServices(
 
 	// Slot map (needs the lock manager; absent in NewRouter)
 	if slotMap != nil {
+		var assigner slotmap.GuestAssigner
+		if syncService != nil {
+			assigner = syncService
+		}
 		api.HandleFunc("/slot-map", handlers.GetSlotMap(slotMap)).Methods("GET")
 		api.HandleFunc("/slot-map/progress", handlers.SlotMapProgress(slotMap)).Methods("GET")
 		api.HandleFunc("/slot-map/preview", handlers.PreviewSlotMap(slotMap)).Methods("POST")
 		api.HandleFunc("/slot-map/apply", handlers.ApplySlotMap(slotMap)).Methods("POST")
 		api.HandleFunc("/locks/{id}/scan", handlers.StartLockScan(slotMap)).Methods("POST")
 		api.HandleFunc("/locks/{id}/scan", handlers.CancelLockScan(slotMap)).Methods("DELETE")
-		api.HandleFunc("/slot-map/guest-range", handlers.SetGuestRange(slotMap)).Methods("PUT")
+		api.HandleFunc("/slot-map/guest-range", handlers.SetGuestRange(slotMap, assigner)).Methods("PUT")
 		api.HandleFunc("/slot-map/suggest-static", handlers.SuggestStaticSlots(slotMap)).Methods("GET")
-		var assigner slotmap.GuestAssigner
-		if syncService != nil {
-			assigner = syncService
-		}
 		api.HandleFunc("/locks/{id}/guest-codes", handlers.SetLockGuestEnabled(slotMap, assigner)).Methods("PUT")
 		api.HandleFunc("/static-pins/{id}/verify", handlers.VerifyStaticPin(slotMap)).Methods("POST")
 		api.HandleFunc("/static-pins/{id}/locks/{lock_id}/rewrite", handlers.RewriteStaticPin(slotMap)).Methods("POST")

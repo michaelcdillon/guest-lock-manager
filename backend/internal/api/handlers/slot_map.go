@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 
@@ -97,7 +98,8 @@ func CancelLockScan(svc *slotmap.Service) http.HandlerFunc {
 }
 
 // SetGuestRange sets the slot range every lock uses for calendar guest PINs.
-func SetGuestRange(svc *slotmap.Service) http.HandlerFunc {
+// Upcoming stays whose slots weren't written yet move into the new range now.
+func SetGuestRange(svc *slotmap.Service, assigner slotmap.GuestAssigner) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Start int `json:"start"`
@@ -110,6 +112,11 @@ func SetGuestRange(svc *slotmap.Service) http.HandlerFunc {
 		if err := svc.SetGuestRange(r.Context(), req.Start, req.End); err != nil {
 			middleware.WriteError(w, http.StatusBadRequest, middleware.ErrValidation, err.Error())
 			return
+		}
+		if assigner != nil {
+			if _, err := assigner.AssignExistingGuests(r.Context(), ""); err != nil {
+				log.Printf("Guest range %d-%d: reassigning upcoming stays: %v", req.Start, req.End, err)
+			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}

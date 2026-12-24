@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+### Fixed
+
+- Upcoming stays now move to the new guest slot range when it is changed on Lock PIN Management. Previously a stay that had been given a slot before the change kept it, even outside the new range, and its code could be written over a static PIN in that slot. A stay whose code is not on the lock yet is moved to a free slot in the current range; this also applies when a lock stops taking guest codes. Codes already on a lock and stays in progress are not moved.
+- Saving a new guest range reassigns upcoming stays immediately instead of at the next background pass.
+
 ## 0.2.0
 
 ### Added
