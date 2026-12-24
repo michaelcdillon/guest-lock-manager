@@ -210,6 +210,17 @@ func (m *Monitor) listen(ctx context.Context) error {
 	}
 }
 
+// batteryHealthyLevel is the Battery CC level at or above which a lock's
+// "replace battery" notification is treated as stale.
+const batteryHealthyLevel = 50
+
+// isBatteryMaintenance reports whether a Notification CC value is a Power
+// Management battery maintenance state ("Replace battery soon/now").
+func isBatteryMaintenance(nv notifValue, text string) bool {
+	l, t := strings.ToLower(nv.label), strings.ToLower(text)
+	return strings.Contains(l, "battery maintenance") || strings.Contains(t, "replace battery")
+}
+
 func nodeStatusName(n int) string {
 	switch n {
 	case 1:
@@ -493,7 +504,19 @@ func (m *Monitor) Status(ctx context.Context) ([]LockStatus, error) {
 					}
 					text := nv.states[fmt.Sprint(nv.value)]
 					if text == "" {
+						// 0xFE is the Notification CC's "unknown event/state":
+						// nothing to act on.
+						if nv.value == 254 {
+							continue
+						}
 						text = fmt.Sprintf("%s: %d", nv.label, nv.value)
+					}
+					// Z-Wave JS keeps a battery maintenance value ("Replace
+					// battery soon/now") until the lock reports idle, and many
+					// locks never do after new batteries go in. Trust the
+					// Battery CC level over the stale notification.
+					if isBatteryMaintenance(nv, text) && st.BatteryLevel != nil && *st.BatteryLevel >= batteryHealthyLevel {
+						continue
 					}
 					if strings.Contains(strings.ToLower(text), "idle") {
 						continue

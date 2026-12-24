@@ -70,7 +70,7 @@ export async function Settings(): Promise<string> {
                   Used for generated guest PINs only when no lock reports its PIN length.
                   A lock with a <em>User Code PIN Length</em> setting (most Schlage/Allegion locks) only accepts
                   codes of exactly that length. Guest codes use the shortest length among your locks (at least 4),
-                  and the phone last-4 method is only used when that length is 4. Static and custom PINs must
+                  and the check-in day + phone method pads the phone last 4 to that length (the phone last 4 only method does not). Static and custom PINs must
                   match each lock's length too. Locks using fewer than 4 digits get no PINs from the add-on.
                 </p>
                 ${locks.length ? `

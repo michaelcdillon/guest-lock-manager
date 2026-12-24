@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0
+
+### Added
+
+- A "Phone last 4 only" guest code method. The code is the last 4 digits of the booking's phone number, with no check-in day added, whatever the lock's code length. It suits locks with longer slots (for example 6 digits) that also accept 4-digit codes. A lock set to accept only one code length refuses it. A booking with no phone number gets a random code.
+
+### Fixed
+
+- "Replace battery soon" and "Replace battery now" alerts no longer remain after the batteries are changed. Many locks never send the report that clears this alert, so it is now hidden while the lock reports a battery level of 50% or more. The "Battery low" alert at 20% or less is unchanged.
+- The "Unknown: 254" alert is no longer shown. The value 254 is the Z-Wave code for an unknown event and needs no action.
+
 ## 0.1.2
 
 ### Fixed

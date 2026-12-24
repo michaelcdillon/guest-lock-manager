@@ -66,7 +66,7 @@ function conf(s: DashStay): string {
 }
 
 const SOURCE: Record<string, string> = {
-  phone: 'check-in day + phone', dates: 'stay dates', confirmation: 'from confirmation code',
+  phone: 'check-in day + phone', phone4: 'phone last 4', dates: 'stay dates', confirmation: 'from confirmation code',
   random: 'random', custom: 'set by you',
 };
 

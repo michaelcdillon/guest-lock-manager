@@ -28,6 +28,9 @@ func TestCodeMethods(t *testing.T) {
 		{CodeMethodPhone, 4, "4321"},
 		{CodeMethodPhone, 6, "244321"},
 		{CodeMethodPhone, 8, "12244321"},
+		{CodeMethodPhoneLast4, 4, "4321"},
+		{CodeMethodPhoneLast4, 6, "4321"},
+		{CodeMethodPhoneLast4, 8, "4321"},
 		{CodeMethodDates, 4, "2427"},
 		{CodeMethodDates, 6, "122427"},
 		{CodeMethodDates, 8, "12241227"},
@@ -44,5 +47,8 @@ func TestCodeMethods(t *testing.T) {
 	}
 	if _, ok, why := codeByMethod(CodeMethodPhone, in, out, BookingInfo{}, 6); ok || why == "" {
 		t.Error("phone method without a phone should fail with a reason")
+	}
+	if _, ok, why := codeByMethod(CodeMethodPhoneLast4, in, out, BookingInfo{}, 6); ok || why == "" {
+		t.Error("phone last 4 method without a phone should fail with a reason")
 	}
 }

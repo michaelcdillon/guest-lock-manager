@@ -45,7 +45,7 @@ export interface Calendar {
   sync_status: 'pending' | 'syncing' | 'success' | 'error';
   sync_error?: string;
   enabled: boolean;
-  /** How guest codes are made: phone | dates | confirmation | random */
+  /** How guest codes are made: phone | phone4 | dates | confirmation | random */
   code_method: CodeMethod;
 }
 
@@ -91,11 +91,12 @@ export interface ApiToken {
   expired: boolean;
 }
 
-export type CodeMethod = 'phone' | 'dates' | 'confirmation' | 'random';
+export type CodeMethod = 'phone' | 'phone4' | 'dates' | 'confirmation' | 'random';
 
 /** Code methods a calendar can use, for pickers. */
 export const CODE_METHODS: { value: CodeMethod; label: string; help: string }[] = [
   { value: 'phone', label: 'Check-in day + phone last 4', help: "e.g. arriving on the 24th, phone ending 1234 → 241234 (4-digit locks: just 1234)." },
+  { value: 'phone4', label: 'Phone last 4 only', help: 'The last 4 digits of the phone number, with no check-in day, e.g. phone ending 1234 → 1234. For locks with longer slots (e.g. 6 digits) that also accept 4-digit codes; a lock set to accept only one code length refuses it.' },
   { value: 'dates', label: 'Stay dates', help: 'Check-in month and day + checkout day, e.g. Dec 24–27 → 122427.' },
   { value: 'confirmation', label: 'From the confirmation code', help: "Digits derived from the booking's confirmation code: fixed for the booking, not guessable from it." },
   { value: 'random', label: 'Random', help: 'A random code.' },

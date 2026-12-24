@@ -92,6 +92,7 @@ function renderTimesForm(g: Guest): string {
 function codeSourceLabel(g: Guest): string {
   switch (g.code_source) {
     case 'phone': return 'check-in day + phone';
+    case 'phone4': return 'phone last 4';
     case 'dates': return 'stay dates';
     case 'confirmation': return 'from confirmation code';
     case 'random': return 'random';

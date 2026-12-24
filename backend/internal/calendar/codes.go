@@ -15,6 +15,7 @@ import (
 // Code methods a calendar can use for its guests' codes.
 const (
 	CodeMethodPhone        = "phone"        // check-in day + phone last 4, to the code length
+	CodeMethodPhoneLast4   = "phone4"       // phone last 4 only, whatever the code length
 	CodeMethodDates        = "dates"        // from the stay dates
 	CodeMethodConfirmation = "confirmation" // digits derived from the confirmation code
 	CodeMethodRandom       = "random"
@@ -24,7 +25,7 @@ const (
 // ValidCodeMethod reports whether m is a calendar code method.
 func ValidCodeMethod(m string) bool {
 	switch m {
-	case CodeMethodPhone, CodeMethodDates, CodeMethodConfirmation, CodeMethodRandom:
+	case CodeMethodPhone, CodeMethodPhoneLast4, CodeMethodDates, CodeMethodConfirmation, CodeMethodRandom:
 		return true
 	}
 	return false
@@ -74,6 +75,14 @@ func codeByMethod(method string, checkin, checkout time.Time, info BookingInfo, 
 		// Filled with the check-in day (then month): 6 digits -> DD + last 4.
 		prefix := fmt.Sprintf("%02d%02d", int(in.Month()), in.Day())
 		return prefix[len(prefix)-(n-4):] + info.PhoneLast4, true, ""
+	case CodeMethodPhoneLast4:
+		// Always 4 digits, for locks that accept codes shorter than their
+		// longest (e.g. 6-digit slots that take 4-8 digits). A lock that
+		// enforces an exact length refuses it when the code is written.
+		if info.PhoneLast4 == "" {
+			return "", false, "the booking has no phone number"
+		}
+		return info.PhoneLast4, true, ""
 	case CodeMethodDates:
 		// 4: DDin DDout; 6: MM DDin DDout; 8: MMDDin MMDDout.
 		s := fmt.Sprintf("%02d%02d%02d%02d", int(in.Month()), in.Day(), int(out.Month()), out.Day())
@@ -110,7 +119,7 @@ func codeByMethod(method string, checkin, checkout time.Time, info BookingInfo, 
 // (kept for the table's CHECK constraint).
 func legacyMethod(source string) string {
 	switch source {
-	case CodeMethodPhone:
+	case CodeMethodPhone, CodeMethodPhoneLast4:
 		return models.GenerationMethodPhoneLast4
 	case CodeMethodDates:
 		return models.GenerationMethodDateBased
@@ -125,6 +134,8 @@ func MethodLabel(m string) string {
 	switch m {
 	case CodeMethodPhone:
 		return "check-in day + phone last 4"
+	case CodeMethodPhoneLast4:
+		return "phone last 4"
 	case CodeMethodDates:
 		return "stay dates"
 	case CodeMethodConfirmation:

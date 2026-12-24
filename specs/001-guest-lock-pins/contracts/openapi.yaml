@@ -1178,10 +1178,11 @@ components:
 
     CodeMethod:
       type: string
-      enum: [phone, dates, confirmation, random]
+      enum: [phone, phone4, dates, confirmation, random]
       description: |
         How a calendar makes guest codes:
         * `phone`: check-in day + phone last 4, to the code length (6 digits: DD + last 4; 4 digits: last 4)
+        * `phone4`: phone last 4 only, always 4 digits whatever the code length
         * `dates`: from the stay dates (6 digits: MM DD-in DD-out)
         * `confirmation`: digits derived from the booking's confirmation code
         * `random`
@@ -1236,7 +1237,7 @@ components:
         code_method: { $ref: '#/components/schemas/CodeMethod' }
         code_source:
           type: string
-          enum: [phone, dates, confirmation, random, custom]
+          enum: [phone, phone4, dates, confirmation, random, custom]
           description: How this code was actually made (custom = set by hand)
         code_note: { type: string, description: Why a random code was used instead of the calendar's method }
         confirmation_code: { type: string }

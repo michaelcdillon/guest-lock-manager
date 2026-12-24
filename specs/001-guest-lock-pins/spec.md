@@ -347,8 +347,8 @@ a 1-week period.
 - **Guest PIN (stay)**: A booking and its code (source event, dates, window,
   early/late times, code and how it was made, confirmation code, lock slots,
   status, cancelled)
-- **Code Method**: How a calendar makes codes (phone, dates, confirmation,
-  random), with random as the fallback and "custom" for codes set by hand
+- **Code Method**: How a calendar makes codes (phone, phone4, dates,
+  confirmation, random), with random as the fallback and "custom" for codes set by hand
 - **API Token**: Named credential with a scope and optional expiry, stored hashed
 - **Static PIN**: User-defined recurring PIN (name, code, day/time restrictions, 
   assigned locks, enabled status)
