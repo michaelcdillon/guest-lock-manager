@@ -27,51 +27,10 @@ type Manager struct {
 	batchWindow time.Duration
 	batchTimer  *time.Timer
 
-	// unconfirmed counts writes per lock that the lock never confirmed on
-	// read-back, since the last confirmed one (see WriteWarning).
-	healthMu    sync.Mutex
-	unconfirmed map[string]*unconfirmedWrites
-}
-
-type unconfirmedWrites struct {
-	count int
-	last  time.Time
-}
-
-// WriteWarning describes a lock that stopped confirming code changes, or ""
-// when its last write was confirmed. A Z-Wave lock that has lost its secure
-// (S0/S2) session still acknowledges writes but ignores them and never
-// answers reads, so its codes and Z-Wave JS's cached values go stale.
-func (m *Manager) WriteWarning(lockID string) string {
-	m.healthMu.Lock()
-	defer m.healthMu.Unlock()
-	u := m.unconfirmed[lockID]
-	if u == nil {
-		return ""
-	}
-	return fmt.Sprintf("Not confirming code changes: %d write(s) since %s got no answer when read back, so codes may not be on the lock and the slots shown may be out of date. Try the code at the keypad; pulling the batteries for 30 seconds, or re-including the lock with security in Z-Wave JS, usually fixes it.",
-		u.count, u.last.Local().Format("Jan 2 15:04"))
-}
-
-// noteWrite records whether a direct write to a lock was confirmed.
-func (m *Manager) noteWrite(lockID string, err error) {
-	m.healthMu.Lock()
-	defer m.healthMu.Unlock()
-	switch {
-	case err == nil:
-		delete(m.unconfirmed, lockID)
-	case errors.Is(err, ErrUnconfirmed):
-		if m.unconfirmed == nil {
-			m.unconfirmed = map[string]*unconfirmedWrites{}
-		}
-		u := m.unconfirmed[lockID]
-		if u == nil {
-			u = &unconfirmedWrites{}
-			m.unconfirmed[lockID] = u
-		}
-		u.count++
-		u.last = time.Now()
-	}
+	// backoff spaces out writes to a lock (or slot) that keep failing, so a
+	// battery-powered lock isn't woken over and over (see writebackoff.go).
+	healthMu sync.Mutex
+	backoff  map[string]*writeBackoff
 }
 
 // PINOperation represents a pending PIN operation on a lock.
@@ -274,6 +233,18 @@ func (m *Manager) flushBatch() {
 					continue
 				}
 			}
+			// Don't wake a lock (or retry a slot) that is in a failure
+			// backoff; the caller keeps the write and queues it again later.
+			if until, wholeLock := m.pausedUntil(lockID, op.SlotNumber, time.Now()); !until.IsZero() {
+				what := fmt.Sprintf("slot %d", op.SlotNumber)
+				if wholeLock {
+					what = "this lock (it isn't confirming writes)"
+				}
+				if op.Done != nil {
+					op.Done(fmt.Errorf("%w on %s; next attempt after %s", ErrWritesPaused, what, until.Local().Format("Jan 2 15:04")))
+				}
+				continue
+			}
 			if op.Started != nil {
 				op.Started()
 			}
@@ -295,9 +266,7 @@ func (m *Manager) flushBatch() {
 				}
 			}
 
-			if primary.Name() == "zwave_js_ui" {
-				m.noteWrite(lockID, err)
-			}
+			m.noteWrite(lockID, op.SlotNumber, err)
 			if err == nil {
 				log.Printf("PIN %s succeeded via %s on lock %s slot %d", op.Operation, primary.Name(), lockID, op.SlotNumber)
 			}
@@ -502,6 +471,10 @@ func (m *Manager) UserCodeState(ctx context.Context, lockID string) (*UserCodeSt
 
 // ReadSlot reads one user code slot from a managed lock (wakes the lock).
 func (m *Manager) ReadSlot(ctx context.Context, lockID string, slot int) (UserCodeSlot, bool, error) {
+	// A lock that isn't answering won't answer this either; don't wake it.
+	if until, wholeLock := m.pausedUntil(lockID, 0, time.Now()); wholeLock {
+		return UserCodeSlot{}, false, fmt.Errorf("%w on this lock; next attempt after %s", ErrWritesPaused, until.Local().Format("Jan 2 15:04"))
+	}
 	nodeID, err := m.NodeIDForLock(ctx, lockID)
 	if err != nil {
 		return UserCodeSlot{}, false, err

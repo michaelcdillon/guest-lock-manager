@@ -72,6 +72,7 @@ func (s *Service) ProcessClears(ctx context.Context) {
 
 // RetryClear puts a failed clear back in the queue.
 func (s *Service) RetryClear(ctx context.Context, lockID string, slot int) error {
+	s.locks.ResetWriteBackoff(lockID)
 	res, err := s.db.ExecContext(ctx, `UPDATE lock_slot_clears SET status = 'pending', last_error = NULL WHERE lock_id = ? AND slot_number = ? AND status = 'failed'`, lockID, slot)
 	if err != nil {
 		return err

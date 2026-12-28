@@ -577,6 +577,8 @@ type RefreshResult struct {
 // reads its battery and bolt state (this wakes the lock). The answers update
 // Z-Wave JS, Home Assistant and the monitor through the event stream.
 func (m *Monitor) Refresh(ctx context.Context, lockID string) (*RefreshResult, error) {
+	// The user asked to contact the lock: queued writes may try it again too.
+	m.mgr.ResetWriteBackoff(lockID)
 	nodeID, err := m.mgr.NodeIDForLock(ctx, lockID)
 	if err != nil {
 		return nil, err

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.3
+
+### Fixed
+
+- Failed lock writes are no longer retried every minute. A lock that does not confirm a write is now left alone for a growing pause (5 minutes, 15 minutes, 45 minutes, 2 hours 15 minutes, then every 6 hours), with a single write tried at the end of each pause. Previously a static PIN on a lock that stopped answering was rewritten and read back about once a minute, which drains the lock's batteries. A write the lock refuses (for example a duplicate code) pauses only that slot. Refreshing the lock, retrying a slot clear or rewriting a static PIN tries again at once.
+- Writes are read back at most twice instead of three times, and a lock in a pause is not read either.
+- The "Not confirming code changes" message shows when the next attempt is due.
+
 ## 0.2.2
 
 ### Fixed

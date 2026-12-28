@@ -528,7 +528,9 @@ var ErrUnconfirmed = errors.New("the lock didn't answer when the slot was read b
 // mismatch is an error. If the lock never answers the read, the write is
 // unconfirmed (ErrUnconfirmed), not assumed to have worked.
 func (c *ZWaveJSUIClient) verifyUserCode(ctx context.Context, nodeID, slot int, want string) error {
-	for attempt := 0; attempt < 3; attempt++ {
+	// Two reads: a lock that answers does so the first time; each unanswered
+	// read costs the lock a wake-up and Z-Wave JS its retransmissions.
+	for attempt := 0; attempt < 2; attempt++ {
 		if attempt > 0 {
 			time.Sleep(1500 * time.Millisecond)
 		}

@@ -35,6 +35,8 @@ type LockReader interface {
 	SetPinLength(ctx context.Context, lockID string, length int) (int, error)
 	// WriteWarning describes a lock that stopped confirming code changes.
 	WriteWarning(lockID string) string
+	// ResetWriteBackoff lifts a lock's failure pauses (the user asked to retry).
+	ResetWriteBackoff(lockID string)
 }
 
 // StaticSync is the part of the static PIN scheduler the slot map needs.

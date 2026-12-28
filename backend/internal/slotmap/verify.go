@@ -98,6 +98,7 @@ func (s *Service) VerifyStaticPIN(ctx context.Context, pinID string) ([]VerifyRe
 // RewriteStatic clears a refresh mismatch and has the scheduler write the
 // slot again (overwriting whatever is there, as the user confirmed).
 func (s *Service) RewriteStatic(ctx context.Context, pinID, lockID string) error {
+	s.locks.ResetWriteBackoff(lockID)
 	var slot int
 	var applied, code string
 	err := s.db.QueryRowContext(ctx, `
