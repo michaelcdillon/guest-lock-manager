@@ -112,7 +112,7 @@ func (n *Notifier) Services(ctx context.Context) ([]string, error) {
 
 // Test sends a test notification to one service.
 func (n *Notifier) Test(ctx context.Context, service string) error {
-	return n.sender.Notify(ctx, service, "Guest Lock Manager", "Test notification: you'll be notified here about lock codes.")
+	return n.sender.Notify(ctx, service, "Key Desk", "Test notification: you'll be notified here about lock codes.")
 }
 
 // send delivers to every target subscribed to ev (and, when also is set, to

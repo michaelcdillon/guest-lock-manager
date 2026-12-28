@@ -1,5 +1,5 @@
 # =============================================================================
-# Guest Lock PIN Manager - Multi-stage Dockerfile
+# Key Desk - Multi-stage Dockerfile
 # Produces a minimal distroless container for Home Assistant addon deployment
 # =============================================================================
 
@@ -49,8 +49,8 @@ FROM gcr.io/distroless/base-debian12:nonroot
 
 # Labels for Home Assistant addon
 LABEL \
-    io.hass.name="Guest Lock PIN Manager" \
-    io.hass.description="Automate door lock PINs for short-term rental guests" \
+    io.hass.name="Key Desk" \
+    io.hass.description="Guest door codes from your booking calendar, plus codes for owners, maintenance and more" \
     io.hass.type="addon" \
     io.hass.version="0.1.0"
 

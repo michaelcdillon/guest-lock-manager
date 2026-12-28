@@ -1,6 +1,13 @@
-# Guest Lock PIN Manager
+<img src="icon.png" alt="Key Desk icon" width="96" height="96">
 
-A Home Assistant addon that automates door lock PIN management for short-term rental properties.
+# Key Desk
+
+Guest door codes from your booking calendar, plus codes for owners, maintenance and more.
+
+Key Desk is a Home Assistant app for short-term rental properties. It was
+formerly called Guest Lock PIN Manager. The GitHub repository and the app slug
+(`guest-lock-manager`) keep the old name, so existing installs update in place
+and keep their settings, codes, calendars and API tokens.
 
 ## Features
 
@@ -29,7 +36,7 @@ setting, not the Home Assistant profile or a custom Home Assistant theme.
 │                     Home Assistant Supervisor                     │
 ├─────────────────────────────────────────────────────────────────┤
 │  ┌─────────────────────────────────────────────────────────┐    │
-│  │              Guest Lock PIN Manager Addon                │    │
+│  │                       Key Desk app                       │    │
 │  │  ┌─────────────┐  ┌─────────────┐  ┌─────────────────┐  │    │
 │  │  │  Frontend   │  │   Go API    │  │    SQLite DB    │  │    │
 │  │  │ (Bootstrap) │◄─┤ (REST + WS) │◄─┤   (Metadata)    │  │    │
@@ -52,7 +59,7 @@ setting, not the Home Assistant profile or a custom Home Assistant theme.
 
 1. In Home Assistant go to **Settings → Add-ons → Add-on Store → ⋮ → Repositories**
    and add `https://github.com/michaelcdillon/guest-lock-manager`
-2. Install **Guest Lock PIN Manager**. Home Assistant builds it on the box from
+2. Install **Key Desk**. Home Assistant builds it on the box from
    the `Dockerfile`; the first build takes a few minutes (longer on a Raspberry Pi)
 3. Leave `zwave_js_ui_ws_url` in the add-on's **Configuration** tab blank: the
    Z-Wave JS server is found automatically. The add-on asks Home Assistant's
@@ -61,7 +68,7 @@ setting, not the Home Assistant profile or a custom Home Assistant theme.
    `ws://core-zwave-js:3000` and `ws://localhost:3000`. Set the option only for a
    server Home Assistant's integration doesn't use. The startup log says which
    address was found, and **Settings** shows the address in use
-4. Start the add-on and open **Guest Lock Manager** in the sidebar
+4. Start the add-on and open **Key Desk** in the sidebar
 
 The sidebar entry is shown to every Home Assistant user, not only
 administrators (`panel_admin: false` in `config.yaml`). The add-on has no

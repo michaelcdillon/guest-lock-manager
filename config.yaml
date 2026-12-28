@@ -1,10 +1,12 @@
 # Home Assistant Add-on Configuration
 # https://developers.home-assistant.io/docs/add-ons/configuration
 
-name: "Guest Lock PIN Manager"
-version: "0.4.0"
+name: "Key Desk"
+version: "0.5.0"
+# The slug is kept from the former name (Guest Lock PIN Manager): Home Assistant
+# treats a new slug as a different app, so changing it would break updates.
 slug: "guest-lock-manager"
-description: "Automate door lock PINs for short-term rental guests via calendar integration"
+description: "Guest door codes from your booking calendar, plus codes for owners, maintenance and more"
 url: "https://github.com/michaelcdillon/guest-lock-manager"
 
 # Supported architectures
@@ -26,8 +28,8 @@ ingress_stream: true
 webui: "http://[HOST]:[PORT:8099]/"
 
 # Panel configuration
-panel_icon: "mdi:lock-smart"
-panel_title: "Guest Lock Manager"
+panel_icon: "mdi:room-service"
+panel_title: "Key Desk"
 panel_admin: false
 
 # Host network access for Z-Wave JS UI WebSocket and Zigbee2MQTT MQTT client

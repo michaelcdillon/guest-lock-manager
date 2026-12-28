@@ -1,4 +1,4 @@
-// Package main is the entry point for the Guest Lock PIN Manager server.
+// Package main is the entry point for the Key Desk server.
 package main
 
 import (
@@ -86,7 +86,7 @@ func main() {
 		version = buildVer
 	}
 
-	log.Printf("Starting Guest Lock PIN Manager (version: %s)...", version)
+	log.Printf("Starting Key Desk (version: %s)...", version)
 
 	// Initialize database
 	if err := os.MkdirAll(*dataDir, 0o755); err != nil {

@@ -1,5 +1,5 @@
 ###############################################################################
-# Guest Lock PIN Manager - Debuggable image
+# Key Desk - Debuggable image
 # Use this image for troubleshooting inside Home Assistant (network/DNS/WS).
 # Includes curl, jq, ping, dig, netcat, bash, python3+websockets.
 ###############################################################################

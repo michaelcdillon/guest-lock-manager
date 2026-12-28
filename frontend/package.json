@@ -1,7 +1,7 @@
 {
   "name": "guest-lock-manager-frontend",
   "version": "0.1.0",
-  "description": "Frontend UI for Guest Lock PIN Manager Home Assistant addon",
+  "description": "Frontend UI for the Key Desk Home Assistant app",
   "type": "module",
   "scripts": {
     "dev": "vite",

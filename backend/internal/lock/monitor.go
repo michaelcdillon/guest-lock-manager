@@ -561,9 +561,9 @@ func (m *Monitor) Command(ctx context.Context, lockID string, lock bool) error {
 	if err != nil || l == nil {
 		return fmt.Errorf("lock not found")
 	}
-	service, label := "unlock", "Unlocked from Guest Lock Manager"
+	service, label := "unlock", "Unlocked from Key Desk"
 	if lock {
-		service, label = "lock", "Locked from Guest Lock Manager"
+		service, label = "lock", "Locked from Key Desk"
 	}
 	if err := m.mgr.haClient.callService(ctx, "lock", service, map[string]any{"entity_id": l.EntityID}); err != nil {
 		return err

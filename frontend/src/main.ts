@@ -1,5 +1,5 @@
 /**
- * Guest Lock Manager - Main Application Entry Point
+ * Key Desk - Main Application Entry Point
  * 
  * Bootstraps the application, initializes services, and sets up navigation.
  */
@@ -118,7 +118,7 @@ function updateConnectionStatus(connected: boolean): void {
  * Initialize the application.
  */
 async function init(): Promise<void> {
-  console.log('Guest Lock Manager starting...');
+  console.log('Key Desk starting...');
 
   // Initialize global page handlers for inline onclick events
   initializePageHandlers();
@@ -171,7 +171,7 @@ async function init(): Promise<void> {
   const initialPage = window.location.hash.slice(1) || 'dashboard';
   navigateTo(initialPage);
 
-  console.log('Guest Lock Manager initialized');
+  console.log('Key Desk initialized');
 }
 
 // Start the application

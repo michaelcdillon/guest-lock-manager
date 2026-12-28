@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+### Changed
+
+- The app is now called Key Desk (formerly Guest Lock PIN Manager). Updating keeps settings, codes, calendars and API tokens; nothing needs to be reinstalled.
+- New app, sidebar and browser tab icons.
+
 ## 0.4.0
 
 ### Changed
