@@ -230,7 +230,7 @@ export async function Dashboard(): Promise<string> {
     status = s;
     st.locks = locks;
   } catch (e) {
-    return `<div class="alert alert-danger"><h4>Error Loading Dashboard</h4><p>${esc(e instanceof Error ? e.message : 'Unknown error')}</p></div>`;
+    return `<div class="alert alert-danger"><h4>Couldn't load the dashboard</h4><p>${esc(e instanceof Error ? e.message : 'Unknown error')}</p></div>`;
   }
   st.reveal = false;
   return `
@@ -238,7 +238,7 @@ export async function Dashboard(): Promise<string> {
       <div class="d-flex justify-content-between align-items-center mb-4">
         <h1>Dashboard</h1>
         <div class="d-flex align-items-center gap-2">
-          <span class="badge ${status.ha_connected ? 'bg-success' : 'bg-danger'}">HA ${status.ha_connected ? 'Connected' : 'Disconnected'}</span>
+          <span class="badge ${status.ha_connected ? 'bg-success' : 'bg-danger'}">Home Assistant ${status.ha_connected ? 'connected' : 'disconnected'}</span>
           ${status.zwave_js_ui_available ? '<span class="badge protocol-badge zwave">Z-Wave JS UI</span>' : ''}
           ${status.zigbee2mqtt_available ? '<span class="badge protocol-badge zigbee">Zigbee2MQTT</span>' : ''}
         </div>

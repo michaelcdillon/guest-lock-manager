@@ -99,7 +99,7 @@ async function syncCalendar(id: string): Promise<void> {
   const btn = event?.target as HTMLButtonElement;
   if (btn) {
     btn.disabled = true;
-    btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Syncing...';
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Syncing…';
   }
 
   try {
@@ -109,7 +109,7 @@ async function syncCalendar(id: string): Promise<void> {
     alert('Sync failed: ' + (error instanceof Error ? error.message : 'Unknown error'));
     if (btn) {
       btn.disabled = false;
-      btn.textContent = 'Sync Now';
+      btn.textContent = 'Sync now';
     }
   }
 }
@@ -135,7 +135,7 @@ async function discoverLocks(): Promise<void> {
   const btn = event?.target as HTMLButtonElement;
   if (btn) {
     btn.disabled = true;
-    btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Discovering...';
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Discovering…';
   }
 
   try {
@@ -145,7 +145,7 @@ async function discoverLocks(): Promise<void> {
     alert('Discovery failed: ' + (error instanceof Error ? error.message : 'Unknown error'));
     if (btn) {
       btn.disabled = false;
-      btn.textContent = '🔍 Discover Locks';
+      btn.textContent = '🔍 Discover locks';
     }
   }
 }
@@ -274,7 +274,7 @@ function bindSlotListeners(): void {
 }
 
 function showAddPinModal(): void {
-  (document.getElementById('pinModalTitle') as HTMLElement).textContent = 'Add Static PIN';
+  (document.getElementById('pinModalTitle') as HTMLElement).textContent = 'Add static PIN';
   (document.getElementById('pinForm') as HTMLFormElement).reset();
   (document.getElementById('pinId') as HTMLInputElement).value = '';
   (document.getElementById('scheduleSection') as HTMLElement).style.display = 'block';
@@ -303,7 +303,7 @@ function editPin(id: string): void {
     return;
   }
   (document.getElementById('pinForm') as HTMLFormElement).reset();
-  (document.getElementById('pinModalTitle') as HTMLElement).textContent = 'Edit Static PIN';
+  (document.getElementById('pinModalTitle') as HTMLElement).textContent = 'Edit static PIN';
   (document.getElementById('pinId') as HTMLInputElement).value = pin.id;
   (document.getElementById('pinName') as HTMLInputElement).value = pin.name;
   (document.getElementById('pinCode') as HTMLInputElement).value = pin.pin_code;
@@ -373,7 +373,7 @@ async function savePin(): Promise<void> {
       });
     });
     if (schedules.length === 0) {
-      alert('Pick at least one day, or tick Always Active.');
+      alert('Pick at least one day, or turn on Always active.');
       return;
     }
   }
@@ -549,7 +549,7 @@ async function saveSettings(): Promise<void> {
     const btn = event?.target as HTMLButtonElement;
     if (btn) {
       const original = btn.textContent;
-      btn.textContent = '✓ Saved!';
+      btn.textContent = 'Saved';
       btn.classList.add('btn-success');
       btn.classList.remove('btn-primary');
 
@@ -667,12 +667,12 @@ export function initializePageListeners(pageName: string): void {
         const zigbeeStatus = document.getElementById('zigbeeStatus');
 
         if (zwaveStatus) {
-          zwaveStatus.textContent = status.zwave_js_ui_available ? 'Available' : 'Not Found';
+          zwaveStatus.textContent = status.zwave_js_ui_available ? 'Connected' : 'Not found';
           zwaveStatus.className = 'badge ' + (status.zwave_js_ui_available ? 'bg-success' : 'bg-secondary');
         }
 
         if (zigbeeStatus) {
-          zigbeeStatus.textContent = status.zigbee2mqtt_available ? 'Available' : 'Not Found';
+          zigbeeStatus.textContent = status.zigbee2mqtt_available ? 'Available' : 'Not found';
           zigbeeStatus.className = 'badge ' + (status.zigbee2mqtt_available ? 'bg-success' : 'bg-secondary');
         }
       }).catch(() => {

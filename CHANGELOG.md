@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0
+
+### Changed
+
+- The interface follows Home Assistant's design language: Home Assistant's default light and dark colors (following the device's light/dark setting), the Roboto font, a 56px top bar with tabs, 12px cards with a divider border and no shadow, pill-shaped buttons, and Home Assistant-style alerts, badges, switches, dialogs and toasts. Toasts now appear at the bottom of the page.
+- Roboto is bundled with the add-on; the interface no longer loads fonts from Google.
+- Wording follows Home Assistant's guidelines: sentence case for titles, labels and buttons (for example "Lock PIN management", "Discover locks"), "Home Assistant" instead of "HA", and error messages that say what failed and what to do.
+
+### Fixed
+
+- Opening a page while another was still loading could show one page's content with another page's tab highlighted.
+
 ## 0.3.1
 
 ### Fixed

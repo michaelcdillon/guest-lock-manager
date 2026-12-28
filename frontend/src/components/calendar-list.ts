@@ -22,7 +22,7 @@ export async function CalendarList(): Promise<string> {
   if (error) {
     return `
       <div class="alert alert-danger">
-        <h4>Error Loading Calendars</h4>
+        <h4>Couldn't load calendars</h4>
         <p>${error}</p>
       </div>
     `;
@@ -33,7 +33,7 @@ export async function CalendarList(): Promise<string> {
       <div class="d-flex justify-content-between align-items-center mb-4">
         <h1>Calendars</h1>
         <button class="btn btn-primary" onclick="showAddCalendarModal()">
-          + Add Calendar
+          + Add calendar
         </button>
       </div>
 
@@ -42,7 +42,7 @@ export async function CalendarList(): Promise<string> {
           <div class="card-body">
             <div class="empty-state">
               <div class="empty-icon">📅</div>
-              <div class="empty-title">No Calendars Configured</div>
+              <div class="empty-title">No calendars yet</div>
               <div class="empty-description">
                 Add a calendar subscription to automatically generate guest PINs from your rental bookings.
               </div>
@@ -58,25 +58,25 @@ export async function CalendarList(): Promise<string> {
         </div>
       `}
 
-      <!-- Add Calendar Modal -->
+      <!-- Add calendar Modal -->
       <div class="modal fade" id="addCalendarModal" tabindex="-1">
         <div class="modal-dialog">
           <div class="modal-content">
             <div class="modal-header">
-              <h5 class="modal-title">Add Calendar</h5>
+              <h5 class="modal-title">Add calendar</h5>
               <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
               <form id="addCalendarForm">
                 <div class="mb-3">
-                  <label class="form-label" for="calendarName">Calendar Name</label>
+                  <label class="form-label" for="calendarName">Calendar name</label>
                   <input type="text" class="form-control" id="calendarName" 
-                         placeholder="e.g., Airbnb - Beach House" required>
+                         placeholder="For example: Airbnb beach house" required>
                 </div>
                 <div class="mb-3">
                   <label class="form-label" for="calendarUrl">iCal URL</label>
                   <input type="url" class="form-control" id="calendarUrl" 
-                         placeholder="https://..." required>
+                         placeholder="https://…" required>
                   <div class="form-text">
                     Get this from your Airbnb, VRBO, or other rental platform settings.
                   </div>
@@ -89,7 +89,7 @@ export async function CalendarList(): Promise<string> {
                   <div class="form-text">${CODE_METHODS[0].help} If a booking can't make one (no phone, or the code is taken), a random code is used.</div>
                 </div>
                 <div class="mb-3">
-                  <label class="form-label" for="syncInterval">Sync Interval (minutes)</label>
+                  <label class="form-label" for="syncInterval">Sync interval (minutes)</label>
                   <select class="form-select" id="syncInterval">
                     <option value="15">Every 15 minutes</option>
                     <option value="30">Every 30 minutes</option>
@@ -101,7 +101,7 @@ export async function CalendarList(): Promise<string> {
             </div>
             <div class="modal-footer">
               <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-              <button type="button" class="btn btn-primary" onclick="submitAddCalendar()">Add Calendar</button>
+              <button type="button" class="btn btn-primary" onclick="submitAddCalendar()">Add calendar</button>
             </div>
           </div>
         </div>
@@ -128,11 +128,11 @@ function renderCalendarCard(calendar: Calendar): string {
         </div>
         <div class="card-body">
           <div class="mb-3">
-            <small class="text-muted d-block">Last Sync</small>
+            <small class="text-muted d-block">Last sync</small>
             <span>${lastSync}</span>
           </div>
           <div class="mb-3">
-            <small class="text-muted d-block">Sync Interval</small>
+            <small class="text-muted d-block">Sync interval</small>
             <span>Every ${calendar.sync_interval_min} minutes</span>
           </div>
           <div class="mb-3">
@@ -152,7 +152,7 @@ function renderCalendarCard(calendar: Calendar): string {
           <div class="d-flex gap-2">
             <button class="btn btn-sm btn-outline-primary flex-grow-1" 
                     onclick="syncCalendar('${calendar.id}')">
-              Sync Now
+              Sync now
             </button>
             <button class="btn btn-sm btn-outline-danger" 
                     onclick="deleteCalendar('${calendar.id}', '${calendar.name}')">

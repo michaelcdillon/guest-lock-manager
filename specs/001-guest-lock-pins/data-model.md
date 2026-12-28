@@ -137,7 +137,7 @@ A lock device under addon management.
 | protocol | TEXT | NOT NULL | 'zwave', 'zigbee', 'wifi', 'unknown' |
 | total_slots | INTEGER | NOT NULL | Available PIN code slots (read from the lock when it reports them) |
 | guest_enabled | INTEGER | NOT NULL, DEFAULT 1 | Calendar guest codes go to this lock (newly discovered locks start at 0). All calendars share the locks that have it on |
-| total_slots_source | TEXT | NULL | 'lock' = reported by the lock (read-only), 'user' = entered on Lock PIN Management |
+| total_slots_source | TEXT | NULL | 'lock' = reported by the lock (read-only), 'user' = entered on Lock PIN management |
 | guest_slots | INTEGER | NOT NULL, DEFAULT 0 | Deprecated, unused (superseded by the shared guest range) |
 | static_slots | INTEGER | NOT NULL, DEFAULT 0 | Deprecated, unused |
 | online | BOOLEAN | NOT NULL, DEFAULT 0 | Current online status |
@@ -301,7 +301,7 @@ Maps static PINs to locks with sync status.
 ### Lock slots
 
 #### LockSlotReservation (`lock_slot_reservations`)
-Slots the owner reserved on Lock PIN Management (not used by the add-on).
+Slots the owner reserved on Lock PIN management (not used by the add-on).
 
 | Field | Type | Constraints |
 |-------|------|-------------|

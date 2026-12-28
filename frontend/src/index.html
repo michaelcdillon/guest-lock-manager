@@ -1,9 +1,20 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="dark">
+<html lang="en" data-bs-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Guest Lock PIN Manager - Home Assistant addon for rental property PIN management">
+    <meta name="description" content="Guest Lock Manager: door lock codes for rental guests, a Home Assistant add-on">
+    <meta name="color-scheme" content="light dark">
+    <script>
+      // Follow the device's light/dark setting (Home Assistant's default
+      // themes), set before the first paint so there is no flash.
+      (function () {
+        var m = window.matchMedia('(prefers-color-scheme: dark)');
+        function apply() { document.documentElement.setAttribute('data-bs-theme', m.matches ? 'dark' : 'light'); }
+        apply();
+        m.addEventListener('change', apply);
+      })();
+    </script>
     <title>Guest Lock Manager</title>
     <!-- Ensure all asset URLs resolve relative to the ingress path -->
     <base href="./">
@@ -14,11 +25,8 @@
         <!-- Navigation -->
         <nav class="navbar navbar-expand-lg sticky-top">
             <div class="container-fluid">
-                <a class="navbar-brand d-flex align-items-center gap-2" href="#">
-                    <span class="brand-icon">🔐</span>
-                    <span>Guest Lock Manager</span>
-                </a>
-                <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+                <a class="navbar-brand" href="#">Guest Lock Manager</a>
+                <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-label="Menu">
                     <span class="navbar-toggler-icon"></span>
                 </button>
                 <div class="collapse navbar-collapse" id="navbarNav">
@@ -45,7 +53,7 @@
                     <div class="d-flex align-items-center">
                         <span id="connection-status" class="badge bg-secondary me-2">
                             <span class="status-dot"></span>
-                            Connecting...
+                            Connecting…
                         </span>
                     </div>
                 </div>
@@ -58,14 +66,14 @@
                 <!-- Page content loaded dynamically -->
                 <div class="text-center py-5">
                     <div class="spinner-border text-primary" role="status">
-                        <span class="visually-hidden">Loading...</span>
+                        <span class="visually-hidden">Loading…</span>
                     </div>
                 </div>
             </div>
         </main>
 
         <!-- Notifications Container -->
-        <div id="notifications" class="toast-container position-fixed top-0 end-0 p-3"></div>
+        <div id="notifications" class="toast-container position-fixed bottom-0 start-50 translate-middle-x p-3" role="status"></div>
     </div>
 
     <script type="module" src="./main.ts"></script>

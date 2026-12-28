@@ -51,7 +51,7 @@ export async function refreshLock(lockId: string): Promise<void> {
   if (row?.classList.contains('d-none')) toggleLockDetails(lockId);
 }
 
-/** The Slots cell: what the add-on uses on this lock, linking to Lock PIN Management. */
+/** The Slots cell: what the add-on uses on this lock, linking to Lock PIN management. */
 function slotSummary(lock: Lock): string {
   const total = `${lock.total_slots} slots${lock.total_slots_source === 'lock' ? '' : lock.total_slots_source === 'user' ? ' (set by hand)' : ' (not read yet)'}`;
   const guest = lock.guest_enabled === false
@@ -148,7 +148,7 @@ export async function LockList(): Promise<string> {
   if (error) {
     return `
       <div class="alert alert-danger">
-        <h4>Error Loading Locks</h4>
+        <h4>Couldn't load locks</h4>
         <p>${error}</p>
       </div>
     `;
@@ -160,10 +160,10 @@ export async function LockList(): Promise<string> {
         <h1>Locks</h1>
         <div class="d-flex flex-wrap gap-2">
           ${locks.length ? `<a href="#slot-map" class="btn btn-outline-primary" data-page="slot-map">
-            🔢 Lock PIN Management
+            🔢 Lock PIN management
           </a>` : ''}
           <button class="btn btn-primary" onclick="discoverLocks()">
-            🔍 Discover Locks
+            🔍 Discover locks
           </button>
         </div>
       </div>
@@ -173,12 +173,12 @@ export async function LockList(): Promise<string> {
           <div class="card-body">
             <div class="empty-state">
               <div class="empty-icon">🔒</div>
-              <div class="empty-title">No Locks Configured</div>
+              <div class="empty-title">No locks yet</div>
               <div class="empty-description">
                 Discover locks from your Home Assistant installation to start managing PINs.
               </div>
               <button class="btn btn-primary" onclick="discoverLocks()">
-                Discover Locks Now
+                Discover locks Now
               </button>
             </div>
           </div>
@@ -192,7 +192,7 @@ export async function LockList(): Promise<string> {
                 <th>Protocol</th>
                 <th>Status</th>
                 <th>Battery</th>
-                <th>PIN Length</th>
+                <th>PIN length</th>
                 <th>Slots</th>
                 <th>Actions</th>
               </tr>
@@ -216,16 +216,16 @@ export async function LockList(): Promise<string> {
               <form id="editLockForm">
                 <input type="hidden" id="editLockId">
                 <div class="mb-3">
-                  <label class="form-label" for="lockName">Display Name</label>
+                  <label class="form-label" for="lockName">Display name</label>
                   <input type="text" class="form-control" id="lockName" required>
                 </div>
                 <div class="form-text">Slots (the guest range, reservations, imports and clears) are managed on
-                  <a href="#slot-map" data-page="slot-map" data-bs-dismiss="modal">Lock PIN Management</a>.</div>
+                  <a href="#slot-map" data-page="slot-map" data-bs-dismiss="modal">Lock PIN management</a>.</div>
               </form>
             </div>
             <div class="modal-footer">
               <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-              <button type="button" class="btn btn-primary" id="saveLockBtn">Save Changes</button>
+              <button type="button" class="btn btn-primary" id="saveLockBtn">Save</button>
             </div>
           </div>
         </div>
@@ -284,7 +284,7 @@ function renderLockRow(lock: Lock): string {
         <span title="${lock.pin_length_source === 'config'
           ? 'Set on the lock (User Code PIN Length); the lock only accepts codes of exactly this length'
           : lock.pin_length ? 'Inferred from the codes on the lock; the lock does not report a length setting'
-          : 'Not known yet; open Lock PIN Management to read it'}">${pinLengthText(lock)}</span>
+          : 'Not known yet; open Lock PIN management to read it'}">${pinLengthText(lock)}</span>
         ${lock.static_eligible === false
           ? `<br><span class="badge bg-danger" title="${lock.eligibility_note ?? ''}">No guest or static PINs</span>`
           : lock.guest_eligible === false

@@ -1,338 +1,630 @@
 /**
- * Guest Lock Manager - Custom Styles
- * 
- * A modern, dark-first theme with a distinctive aesthetic.
- * Uses Space Mono for a technical feel and custom accent colors.
+ * Guest Lock Manager styles, following Home Assistant's design language
+ * (https://contributors.home-assistant.io/design/): Home Assistant's default
+ * light and dark tokens, Roboto, a 4px spacing grid, 12px cards with a 1px
+ * divider border and no shadow, pill-shaped buttons, sentence case.
+ *
+ * The mode follows the device's light/dark setting: index.html sets
+ * data-bs-theme on <html>. Bootstrap classes are mapped onto the tokens so
+ * page templates keep working unchanged.
  */
 
-// Import Google Fonts
-@import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Inter:wght@300;400;500;600;700&display=swap');
+// Roboto, bundled (no request to an external font service).
+@import '@fontsource/roboto/latin-400.css';
+@import '@fontsource/roboto/latin-500.css';
+@import '@fontsource/roboto/latin-700.css';
 
-// Custom color palette - Midnight with amber accents
-$primary: #f59e0b;       // Amber
-$secondary: #0ea5e9;     // Sky blue
-$success: #10b981;       // Emerald
-$danger: #ef4444;        // Red
-$warning: #f59e0b;       // Amber (same as primary)
-$info: #6366f1;          // Indigo
+// ---------------------------------------------------------------------------
+// Compile-time values for Bootstrap. Colors are Home Assistant's defaults;
+// mode-dependent values are set as CSS variables below.
 
-// Dark theme colors
-$body-bg: #0f172a;       // Slate 900
-$body-color: #e2e8f0;    // Slate 200
-$card-bg: #1e293b;       // Slate 800
-$border-color: #334155;  // Slate 700
+$primary: #009ac7;   // --primary-color (--ha-color-primary-40)
+$secondary: #5e5e5e; // neutral (--ha-color-text-secondary, light)
+$success: #43a047;   // --success-color
+$danger: #db4437;    // --error-color
+$warning: #ffa600;   // --warning-color
+$info: #039be5;      // --info-color
 
-// Bootstrap variable overrides (before import)
-$font-family-sans-serif: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-$font-family-monospace: 'Space Mono', ui-monospace, monospace;
-$headings-font-family: 'Space Mono', monospace;
+$body-bg: #fafafa;
+$body-color: #141414;
+$body-bg-dark: #111111;
+$body-color-dark: #e1e1e1;
+$body-secondary-color: #5e5e5e;
+$body-secondary-color-dark: #9b9b9b;
+$border-color: rgba(0, 0, 0, 0.12);
+$border-color-dark: rgba(225, 225, 225, 0.12);
 
+$font-family-sans-serif: Roboto, Noto, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+$font-family-monospace: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+$font-size-base: 0.875rem;        // 14px (--ha-font-size-m)
+$line-height-base: 1.5;
+$headings-font-weight: 500;
+$h1-font-size: 1.75rem;           // 28px
+$h2-font-size: 1.5rem;            // 24px (card header size)
+$h3-font-size: 1.25rem;           // 20px
+$h4-font-size: 1.125rem;
+$h5-font-size: 1rem;
+$h6-font-size: 0.875rem;
+$small-font-size: 0.857em;        // 12px at 14px
+
+$spacer: 1rem;
+$border-radius: 0.5rem;           // 8px  (--ha-border-radius-md)
+$border-radius-sm: 0.25rem;       // 4px  (--ha-border-radius-sm)
+$border-radius-lg: 0.75rem;       // 12px (--ha-border-radius-lg)
+$border-radius-pill: 9999px;      // --ha-border-radius-pill
+
+// Buttons: pill, 40px high (m), 32px (s), weight 500, 14px.
+$btn-border-radius: $border-radius-pill;
+$btn-border-radius-sm: $border-radius-pill;
+$btn-border-radius-lg: $border-radius-pill;
+$btn-font-weight: 500;
+$btn-padding-x: 1rem;
+$btn-padding-y: 0.5625rem;
+$btn-padding-x-sm: 0.75rem;
+$btn-padding-y-sm: 0.3125rem;
+$btn-font-size-sm: 0.875rem;
+$btn-box-shadow: none;
+$btn-focus-width: 2px;
+
+$card-border-radius: $border-radius-lg;
+$card-spacer-y: 1rem;
+$card-spacer-x: 1rem;
+$card-cap-padding-y: 1rem;
+$card-cap-bg: transparent;
+
+$input-border-radius: $border-radius;
+$input-padding-y: 0.5rem;
+$input-padding-x: 0.75rem;
+$input-focus-width: 2px;
+$form-label-font-weight: 500;
+$form-label-margin-bottom: 0.25rem;
+
+$badge-font-size: 0.75rem;
+$badge-font-weight: 500;
+$badge-padding-y: 0.25rem;
+$badge-padding-x: 0.625rem;
+$badge-border-radius: $border-radius-pill;
+
+$alert-border-radius: $border-radius-sm;
+$alert-padding-y: 0.5rem;
+$alert-padding-x: 0.75rem;
+
+$modal-content-border-radius: 1.5rem;  // 24px (--ha-border-radius-3xl)
+$modal-inner-padding: 1.5rem;          // 24px (--ha-space-6)
+$toast-border-radius: $border-radius;
+
+$enable-shadows: false;
 $enable-dark-mode: true;
 $color-mode-type: data;
 
-// Import Bootstrap
 @import 'bootstrap/scss/bootstrap';
 
-// Root variables
-:root {
-  --glm-gradient: linear-gradient(135deg, #{$primary} 0%, #{$secondary} 100%);
-  --glm-surface: #{$card-bg};
-  --glm-surface-hover: #{lighten($card-bg, 5%)};
-  --glm-text-muted: #94a3b8;
-  --glm-border: #{$border-color};
-  --glm-glow: 0 0 20px rgba(#{red($primary)}, #{green($primary)}, #{blue($primary)}, 0.3);
+// ---------------------------------------------------------------------------
+// Home Assistant tokens (default theme), light and dark.
+
+:root,
+[data-bs-theme='light'] {
+  --ha-primary: #009ac7;
+  --ha-primary-strong: #00779c;      // primary fill dark enough for white text (4.5:1)
+  --ha-link: #009ac7;                // --ha-color-text-link
+  --ha-accent: #ff9800;
+  --ha-text-primary: #141414;
+  --ha-text-secondary: #5e5e5e;
+  --ha-text-disabled: #bdbdbd;
+  --ha-bg: #fafafa;                  // --primary-background-color
+  --ha-bg-secondary: #e5e5e5;        // --secondary-background-color
+  --ha-card-bg: #ffffff;             // --card-background-color
+  --ha-divider: rgba(0, 0, 0, 0.12); // --divider-color
+  --ha-form-bg: #f3f3f3;             // --ha-color-form-background
+  --ha-form-bg-hover: #ebebeb;
+  --ha-error: #db4437;
+  --ha-warning: #ffa600;
+  --ha-success: #43a047;
+  --ha-success-strong: #00883c;      // --ha-color-green-50, white text 4.5:1
+  --ha-info: #039be5;
+  --ha-purple: #926bc7;              // --purple-color
+  --ha-hover: rgba(0, 0, 0, 0.04);
+  --ha-pressed: rgba(0, 0, 0, 0.12);
+  --ha-shadow-s: 0 1px 2px 0 rgba(0, 0, 0, 0.08), 0 1px 3px 0 rgba(0, 0, 0, 0.12);
+  --ha-shadow-l: 0 8px 24px rgba(0, 0, 0, 0.16);
+  --ha-toast-bg: #323232;
+  --ha-toast-color: #ffffff;
 }
 
-// Base styles
+[data-bs-theme='dark'] {
+  --ha-primary: #009ac7;
+  --ha-primary-strong: #00779c;
+  --ha-link: #18bcf2;                // primary, lighter in dark
+  --ha-accent: #ff9800;
+  --ha-text-primary: #e1e1e1;
+  --ha-text-secondary: #9b9b9b;
+  --ha-text-disabled: #6f6f6f;
+  --ha-bg: #111111;
+  --ha-bg-secondary: #282828;
+  --ha-card-bg: #1c1c1c;
+  --ha-divider: rgba(225, 225, 225, 0.12);
+  --ha-form-bg: #2a2a2a;
+  --ha-form-bg-hover: #333333;
+  --ha-error: #db4437;
+  --ha-warning: #ffa600;
+  --ha-success: #43a047;
+  --ha-success-strong: #00883c;
+  --ha-info: #039be5;
+  --ha-purple: #926bc7;
+  --ha-hover: rgba(255, 255, 255, 0.06);
+  --ha-pressed: rgba(255, 255, 255, 0.14);
+  --ha-shadow-s: 0 1px 2px 0 rgba(0, 0, 0, 0.32), 0 1px 3px 0 rgba(0, 0, 0, 0.48);
+  --ha-shadow-l: 0 8px 24px rgba(0, 0, 0, 0.6);
+  --ha-toast-bg: #e1e1e1;
+  --ha-toast-color: #141414;
+}
+
+// Bootstrap's runtime variables, pointed at the tokens.
+:root,
+[data-bs-theme='light'],
+[data-bs-theme='dark'] {
+  --bs-body-bg: var(--ha-bg);
+  --bs-body-color: var(--ha-text-primary);
+  --bs-emphasis-color: var(--ha-text-primary);
+  --bs-secondary-color: var(--ha-text-secondary);
+  --bs-tertiary-color: var(--ha-text-disabled);
+  --bs-secondary-bg: var(--ha-bg-secondary);
+  --bs-tertiary-bg: var(--ha-form-bg);
+  --bs-border-color: var(--ha-divider);
+  --bs-border-color-translucent: var(--ha-divider);
+  --bs-link-color: var(--ha-link);
+  --bs-link-hover-color: var(--ha-link);
+  --bs-link-color-rgb: 0, 154, 199;
+  --bs-heading-color: var(--ha-text-primary);
+  --bs-focus-ring-color: rgba(0, 154, 199, 0.4);
+}
+
+// ---------------------------------------------------------------------------
+// Base
+
 body {
-  background: $body-bg;
-  background-image: 
-    radial-gradient(ellipse at top, rgba($primary, 0.1) 0%, transparent 50%),
-    radial-gradient(ellipse at bottom right, rgba($secondary, 0.05) 0%, transparent 50%);
+  background: var(--ha-bg);
+  color: var(--ha-text-primary);
   min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
 }
 
-// Navbar styling
+h1, .h1 { font-weight: 400; }
+.text-muted, .text-body-secondary { color: var(--ha-text-secondary) !important; }
+a { text-decoration-thickness: 1px; text-underline-offset: 2px; }
+code { color: var(--ha-text-primary); background: var(--ha-bg-secondary); padding: 0 0.25rem; border-radius: 4px; }
+hr { border-color: var(--ha-divider); opacity: 1; }
+
+// ---------------------------------------------------------------------------
+// Top app bar (56px) with tabs
+
 .navbar {
-  background: rgba($card-bg, 0.95);
-  backdrop-filter: blur(10px);
-  border-bottom: 1px solid var(--glm-border);
-  
+  min-height: 56px;
+  padding-top: 0;
+  padding-bottom: 0;
+  background: var(--ha-card-bg);
+  border-bottom: 1px solid var(--ha-divider);
+
   .navbar-brand {
-    font-family: var(--bs-font-monospace);
-    font-weight: 700;
-    letter-spacing: -0.5px;
-    
-    .brand-icon {
-      font-size: 1.5rem;
-    }
+    font-size: 1.25rem; // 20px, like Home Assistant's top app bar title
+    font-weight: 400;
+    color: var(--ha-text-primary);
+    padding: 0;
+    margin-right: 1.5rem;
   }
-  
+
+  .navbar-toggler {
+    border: 0;
+    border-radius: 50%;
+    padding: 0.5rem;
+    &:focus { box-shadow: 0 0 0 2px var(--ha-primary); }
+  }
+
+  .navbar-nav { gap: 0.25rem; align-self: stretch; }
+
   .nav-link {
-    font-family: var(--bs-font-monospace);
-    font-size: 0.875rem;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    padding: 0.5rem 1rem;
-    border-radius: 0.25rem;
-    transition: all 0.2s ease;
-    
-    &:hover {
-      background: var(--glm-surface-hover);
-    }
-    
+    display: flex;
+    align-items: center;
+    height: 100%;
+    min-height: 48px;
+    padding: 0 0.75rem !important;
+    font-weight: 500;
+    color: var(--ha-text-secondary);
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+
+    &:hover { color: var(--ha-text-primary); background: var(--ha-hover); }
+
     &.active {
-      color: $primary;
-      background: rgba($primary, 0.1);
+      color: var(--ha-primary);
+      border-bottom-color: var(--ha-primary);
     }
   }
 }
 
-// Connection status indicator
+@include media-breakpoint-down(lg) {
+  .navbar .nav-link { min-height: 44px; border-bottom: 0; border-left: 2px solid transparent; }
+  .navbar .nav-link.active { border-left-color: var(--ha-primary); }
+}
+
+// Connection status
 #connection-status {
-  font-family: var(--bs-font-monospace);
   font-size: 0.75rem;
-  
+  font-weight: 500;
+  background: transparent !important;
+  color: var(--ha-text-secondary) !important; // over .badge.bg-* text colors
+  border: 1px solid var(--ha-divider);
+
   .status-dot {
     display: inline-block;
     width: 8px;
     height: 8px;
     border-radius: 50%;
     margin-right: 0.25rem;
-    animation: pulse 2s infinite;
-    
-    &.connected {
-      background: $success;
-    }
-    
-    &.disconnected {
-      background: $danger;
-      animation: none;
-    }
+    background: var(--ha-text-disabled);
+    &.connected { background: var(--ha-success); }
+    &.disconnected { background: var(--ha-error); }
   }
 }
 
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
-}
+// ---------------------------------------------------------------------------
+// Cards: 12px radius, 1px divider border, no shadow.
 
-// Cards
 .card {
-  background: var(--glm-surface);
-  border: 1px solid var(--glm-border);
-  border-radius: 0.75rem;
-  
-  &:hover {
-    border-color: rgba($primary, 0.5);
-  }
-  
+  --bs-card-bg: var(--ha-card-bg);
+  --bs-card-border-color: var(--ha-divider);
+  --bs-card-cap-bg: transparent;
+  --bs-card-color: var(--ha-text-primary);
+  background: var(--ha-card-bg);
+  border: 1px solid var(--ha-divider);
+  border-radius: 12px;
+  box-shadow: none;
+
   .card-header {
     background: transparent;
-    border-bottom: 1px solid var(--glm-border);
-    font-family: var(--bs-font-monospace);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    font-size: 0.875rem;
+    border-bottom: 1px solid var(--ha-divider);
+    font-size: 1rem;
+    font-weight: 500;
   }
+
+  .card-footer {
+    background: transparent;
+    border-top: 1px solid var(--ha-divider);
+  }
+
+  .card-title { font-weight: 500; }
 }
 
-// Buttons
+.list-group {
+  --bs-list-group-bg: transparent;
+  --bs-list-group-border-color: var(--ha-divider);
+  --bs-list-group-color: var(--ha-text-primary);
+  --bs-list-group-action-hover-bg: var(--ha-hover);
+}
+
+// ---------------------------------------------------------------------------
+// Buttons (Home Assistant appearances: accent = .btn-primary, outlined =
+// .btn-outline-*, plain = .btn-link / .btn-plain; danger for destructive).
+
+.btn {
+  --bs-btn-font-weight: 500;
+  letter-spacing: 0.0125em;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  &:focus-visible { outline: 2px solid var(--ha-primary); outline-offset: 2px; box-shadow: none; }
+}
+
 .btn-primary {
-  background: var(--glm-gradient);
-  border: none;
-  font-family: var(--bs-font-monospace);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-weight: 600;
-  
-  &:hover {
-    box-shadow: var(--glm-glow);
-    transform: translateY(-1px);
-  }
+  --bs-btn-bg: var(--ha-primary);
+  --bs-btn-border-color: var(--ha-primary);
+  --bs-btn-color: #ffffff;
+  --bs-btn-hover-bg: #0089b1;
+  --bs-btn-hover-border-color: #0089b1;
+  --bs-btn-hover-color: #ffffff;
+  --bs-btn-active-bg: #00779c;
+  --bs-btn-active-border-color: #00779c;
+  --bs-btn-disabled-bg: var(--ha-bg-secondary);
+  --bs-btn-disabled-border-color: var(--ha-bg-secondary);
+  --bs-btn-disabled-color: var(--ha-text-disabled);
 }
 
-.btn-outline-primary {
-  border-color: $primary;
-  color: $primary;
-  
-  &:hover {
-    background: rgba($primary, 0.1);
-    border-color: $primary;
-    color: $primary;
-  }
+.btn-danger {
+  --bs-btn-bg: var(--ha-error);
+  --bs-btn-border-color: var(--ha-error);
+  --bs-btn-color: #ffffff;
+  --bs-btn-hover-bg: #c53b2f;
+  --bs-btn-hover-border-color: #c53b2f;
+  --bs-btn-active-bg: #b03327;
 }
 
+.btn-success {
+  --bs-btn-bg: var(--ha-success-strong);
+  --bs-btn-border-color: var(--ha-success-strong);
+  --bs-btn-color: #ffffff;
+  --bs-btn-hover-bg: #007534;
+  --bs-btn-hover-border-color: #007534;
+}
+
+@mixin ha-outlined($color) {
+  --bs-btn-color: #{$color};
+  --bs-btn-border-color: #{$color};
+  --bs-btn-bg: transparent;
+  --bs-btn-hover-bg: color-mix(in srgb, #{$color} 10%, transparent);
+  --bs-btn-hover-border-color: #{$color};
+  --bs-btn-hover-color: #{$color};
+  --bs-btn-active-bg: color-mix(in srgb, #{$color} 18%, transparent);
+  --bs-btn-active-border-color: #{$color};
+  --bs-btn-active-color: #{$color};
+  --bs-btn-disabled-color: var(--ha-text-disabled);
+  --bs-btn-disabled-border-color: var(--ha-divider);
+}
+
+.btn-outline-primary { @include ha-outlined(var(--ha-link)); }
+.btn-outline-danger { @include ha-outlined(var(--ha-error)); }
+.btn-outline-success { @include ha-outlined(var(--ha-success)); }
+.btn-outline-warning { @include ha-outlined(var(--ha-warning)); }
+.btn-outline-info { @include ha-outlined(var(--ha-info)); }
+.btn-outline-secondary,
+.btn-outline-light,
+.btn-outline-dark {
+  @include ha-outlined(var(--ha-text-primary));
+  --bs-btn-border-color: var(--ha-divider);
+  --bs-btn-hover-border-color: var(--ha-text-secondary);
+}
+
+.btn-secondary,
+.btn-light,
+.btn-dark {
+  --bs-btn-bg: var(--ha-bg-secondary);
+  --bs-btn-border-color: var(--ha-bg-secondary);
+  --bs-btn-color: var(--ha-text-primary);
+  --bs-btn-hover-bg: var(--ha-pressed);
+  --bs-btn-hover-border-color: transparent;
+  --bs-btn-hover-color: var(--ha-text-primary);
+}
+
+.btn-link,
+.btn-plain {
+  --bs-btn-color: var(--ha-link);
+  --bs-btn-hover-color: var(--ha-link);
+  --bs-btn-hover-bg: var(--ha-hover);
+  --bs-btn-active-color: var(--ha-link);
+  --bs-btn-disabled-color: var(--ha-text-disabled);
+  text-decoration: none;
+}
+// Inline text links styled as buttons keep their compact look.
+.btn-link.p-0 { border-radius: 4px; }
+
+.btn-close { border-radius: 50%; }
+[data-bs-theme='dark'] .btn-close { filter: invert(1) grayscale(100%) brightness(200%); }
+
+// ---------------------------------------------------------------------------
 // Tables
+
 .table {
   --bs-table-bg: transparent;
-  
-  thead {
-    font-family: var(--bs-font-monospace);
+  --bs-table-color: var(--ha-text-primary);
+  --bs-table-border-color: var(--ha-divider);
+  --bs-table-hover-bg: var(--ha-hover);
+  --bs-table-hover-color: var(--ha-text-primary);
+  --bs-table-striped-bg: var(--ha-hover);
+
+  thead th {
     font-size: 0.75rem;
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    color: var(--glm-text-muted);
-    
-    th {
-      border-bottom: 2px solid var(--glm-border);
-      padding: 1rem 0.75rem;
-    }
+    font-weight: 500;
+    color: var(--ha-text-secondary);
+    border-bottom: 1px solid var(--ha-divider);
+    padding: 0.75rem;
+    white-space: nowrap;
   }
-  
-  tbody {
-    tr {
-      border-bottom: 1px solid var(--glm-border);
-      
-      &:hover {
-        background: var(--glm-surface-hover);
-      }
-    }
-    
-    td {
-      padding: 1rem 0.75rem;
-      vertical-align: middle;
-    }
+
+  tbody td {
+    padding: 0.75rem;
+    vertical-align: middle;
+    border-bottom: 1px solid var(--ha-divider);
   }
 }
 
-// Forms
-.form-control, .form-select {
-  background: $body-bg;
-  border: 1px solid var(--glm-border);
-  color: $body-color;
-  
+// ---------------------------------------------------------------------------
+// Forms: filled fields with a visible label, 8px radius.
+
+.form-control,
+.form-select {
+  background-color: var(--ha-form-bg);
+  border: 1px solid transparent;
+  border-bottom-color: var(--ha-divider);
+  color: var(--ha-text-primary);
+
+  &:hover:not(:disabled) { background-color: var(--ha-form-bg-hover); }
+
   &:focus {
-    background: $body-bg;
-    border-color: $primary;
-    box-shadow: 0 0 0 0.25rem rgba($primary, 0.25);
-    color: $body-color;
+    background-color: var(--ha-form-bg);
+    border-color: var(--ha-primary);
+    box-shadow: 0 0 0 1px var(--ha-primary);
+    color: var(--ha-text-primary);
   }
-  
-  &::placeholder {
-    color: var(--glm-text-muted);
-  }
+
+  &::placeholder { color: var(--ha-text-disabled); }
+
+  &:disabled { color: var(--ha-text-disabled); background-color: var(--ha-form-bg); opacity: 0.7; }
+}
+
+[data-bs-theme='dark'] .form-select {
+  --bs-form-select-bg-img: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23e1e1e1' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
 }
 
 .form-label {
-  font-family: var(--bs-font-monospace);
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--glm-text-muted);
-  margin-bottom: 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--ha-text-primary);
 }
 
-// Badges
+.form-text { color: var(--ha-text-secondary); font-size: 0.75rem; }
+
+// Switches: 48 x 24 track, primary when on.
+.form-check-input {
+  background-color: var(--ha-form-bg);
+  border-color: var(--ha-text-secondary);
+  &:checked { background-color: var(--ha-primary); border-color: var(--ha-primary); }
+  &:focus { box-shadow: 0 0 0 2px rgba(0, 154, 199, 0.35); border-color: var(--ha-primary); }
+}
+.form-switch { padding-left: 3.25em; }
+.form-switch .form-check-input {
+  margin-left: -3.25em;
+  width: 2.5em;
+  height: 1.375em;
+  margin-top: 0.0625em;
+  border-color: var(--ha-divider);
+  background-color: var(--ha-bg-secondary);
+  --bs-form-switch-bg: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3e%3ccircle r='3' fill='%23ffffff'/%3e%3c/svg%3e");
+  &:checked { background-color: var(--ha-primary); border-color: var(--ha-primary); }
+}
+
+.input-group-text {
+  background: var(--ha-bg-secondary);
+  border-color: transparent;
+  color: var(--ha-text-secondary);
+}
+
+// ---------------------------------------------------------------------------
+// Badges and alerts
+
 .badge {
-  font-family: var(--bs-font-monospace);
-  font-size: 0.7rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  padding: 0.4em 0.6em;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
-// PIN code display
+// Solid status badges use the status color; text that reads on it.
+.badge.bg-primary, .text-bg-primary { background-color: var(--ha-primary-strong) !important; color: #fff !important; }
+.badge.bg-success, .text-bg-success { background-color: var(--ha-success-strong) !important; color: #fff !important; }
+.badge.bg-danger, .text-bg-danger { background-color: var(--ha-error) !important; color: #fff !important; }
+.badge.bg-warning, .text-bg-warning { background-color: var(--ha-warning) !important; color: #141414 !important; }
+.badge.bg-info, .text-bg-info { background-color: var(--ha-info) !important; color: #fff !important; }
+.badge.bg-secondary, .text-bg-secondary,
+.badge.bg-light, .badge.bg-dark, .text-bg-light, .text-bg-dark {
+  background-color: var(--ha-bg-secondary) !important;
+  color: var(--ha-text-primary) !important;
+}
+
+// Alerts: the type color at 12% behind primary text, 4px radius
+// (Home Assistant's ha-alert).
+@mixin ha-alert($color) {
+  --bs-alert-bg: color-mix(in srgb, #{$color} 12%, transparent);
+  --bs-alert-color: var(--ha-text-primary);
+  --bs-alert-border-color: transparent;
+  --bs-alert-link-color: var(--ha-text-primary);
+  border-left: 4px solid #{$color};
+}
+.alert { border-radius: 4px; }
+.alert-danger { @include ha-alert(var(--ha-error)); }
+.alert-warning { @include ha-alert(var(--ha-warning)); }
+.alert-success { @include ha-alert(var(--ha-success)); }
+.alert-info, .alert-primary { @include ha-alert(var(--ha-info)); }
+.alert-secondary, .alert-light, .alert-dark { @include ha-alert(var(--ha-text-secondary)); }
+.alert h4, .alert .alert-heading { font-size: 1rem; font-weight: 700; margin-bottom: 0.25rem; }
+
+.text-danger { color: var(--ha-error) !important; }
+.text-success { color: var(--ha-success) !important; }
+.text-warning { color: #b37400 !important; }
+[data-bs-theme='dark'] .text-warning { color: var(--ha-warning) !important; }
+.text-info { color: var(--ha-info) !important; }
+.text-primary { color: var(--ha-link) !important; }
+.border-danger { border-color: var(--ha-error) !important; }
+.border-warning { border-color: var(--ha-warning) !important; }
+.border-success { border-color: var(--ha-success) !important; }
+
+// ---------------------------------------------------------------------------
+// Dialogs, dropdowns, tooltips, toasts
+
+.modal-content {
+  background: var(--ha-card-bg);
+  color: var(--ha-text-primary);
+  border: 0;
+  box-shadow: var(--ha-shadow-l);
+}
+.modal-header { border-bottom: 0; padding-bottom: 0.5rem; }
+.modal-title { font-size: 1.25rem; font-weight: 500; line-height: 1.2; }
+.modal-body { padding-top: 0.5rem; }
+.modal-footer { border-top: 0; padding: 0.75rem 1rem 1rem; gap: 0.75rem; }
+.modal-backdrop.show { opacity: 0.32; }
+
+.dropdown-menu {
+  --bs-dropdown-bg: var(--ha-card-bg);
+  --bs-dropdown-color: var(--ha-text-primary);
+  --bs-dropdown-border-color: var(--ha-divider);
+  --bs-dropdown-link-color: var(--ha-text-primary);
+  --bs-dropdown-link-hover-bg: var(--ha-hover);
+  --bs-dropdown-link-active-bg: color-mix(in srgb, var(--ha-primary) 14%, transparent);
+  --bs-dropdown-link-active-color: var(--ha-text-primary);
+  border-radius: 8px;
+  box-shadow: var(--ha-shadow-l);
+}
+
+// Home Assistant shows short confirmations as a toast at the bottom.
+#notifications { z-index: 1090; }
+.toast {
+  --bs-toast-bg: var(--ha-toast-bg);
+  --bs-toast-color: var(--ha-toast-color);
+  --bs-toast-header-bg: transparent;
+  --bs-toast-header-color: var(--ha-toast-color);
+  --bs-toast-border-color: transparent;
+  border-radius: 8px;
+  box-shadow: var(--ha-shadow-l);
+
+  &.toast-error { border-left: 4px solid var(--ha-error); }
+  &.toast-success { border-left: 4px solid var(--ha-success); }
+  &.toast-warning { border-left: 4px solid var(--ha-warning); }
+  .btn-close { filter: invert(1) grayscale(100%) brightness(200%); }
+}
+[data-bs-theme='dark'] .toast .btn-close { filter: none; }
+
+.progress { background: var(--ha-bg-secondary); border-radius: 9999px; }
+.progress-bar { background-color: var(--ha-primary); }
+
+// Spinner: 48px (Home Assistant "medium").
+.spinner-border { width: 3rem; height: 3rem; border-width: 0.25rem; color: var(--ha-primary); }
+.spinner-border-sm { width: 1rem; height: 1rem; border-width: 0.15rem; }
+
+// ---------------------------------------------------------------------------
+// App components
+
 .pin-code {
   font-family: var(--bs-font-monospace);
   font-size: 1.25rem;
   letter-spacing: 0.2em;
-  background: rgba($primary, 0.1);
-  border: 1px solid rgba($primary, 0.3);
+  background: var(--ha-form-bg);
+  border: 1px solid var(--ha-divider);
   padding: 0.5rem 1rem;
-  border-radius: 0.5rem;
+  border-radius: 8px;
   display: inline-block;
 }
 
-// Status indicators
+@mixin ha-status($color) {
+  background: color-mix(in srgb, #{$color} 15%, transparent);
+  color: var(--ha-text-primary);
+  border: 1px solid color-mix(in srgb, #{$color} 60%, transparent);
+}
+
 .status-badge {
-  &.online {
-    background: rgba($success, 0.2);
-    color: $success;
-    border: 1px solid rgba($success, 0.3);
-  }
-  
-  &.offline {
-    background: rgba($danger, 0.2);
-    color: $danger;
-    border: 1px solid rgba($danger, 0.3);
-  }
-  
-  &.pending {
-    background: rgba($warning, 0.2);
-    color: $warning;
-    border: 1px solid rgba($warning, 0.3);
-  }
-  
-  &.syncing {
-    background: rgba($info, 0.2);
-    color: $info;
-    border: 1px solid rgba($info, 0.3);
-  }
+  &.online { @include ha-status(var(--ha-success)); }
+  &.offline { @include ha-status(var(--ha-error)); }
+  &.pending { @include ha-status(var(--ha-warning)); }
+  &.syncing { @include ha-status(var(--ha-info)); }
 }
 
-// Toast notifications
-.toast {
-  background: var(--glm-surface);
-  border: 1px solid var(--glm-border);
-  
-  &.toast-error {
-    border-color: $danger;
-  }
-  
-  &.toast-success {
-    border-color: $success;
-  }
-  
-  &.toast-warning {
-    border-color: $warning;
-  }
-}
-
-// Loading spinner
-.spinner-border {
-  width: 3rem;
-  height: 3rem;
-  border-width: 0.2rem;
-}
-
-// Dashboard stats
 .stat-card {
   text-align: center;
   padding: 1.5rem;
-  
-  .stat-value {
-    font-family: var(--bs-font-monospace);
-    font-size: 2.5rem;
-    font-weight: 700;
-    color: $primary;
-    line-height: 1;
-  }
-  
-  .stat-label {
-    font-family: var(--bs-font-monospace);
-    font-size: 0.75rem;
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    color: var(--glm-text-muted);
-    margin-top: 0.5rem;
-  }
+  .stat-value { font-size: 2.5rem; font-weight: 400; color: var(--ha-text-primary); line-height: 1; }
+  .stat-label { font-size: 0.75rem; font-weight: 500; color: var(--ha-text-secondary); margin-top: 0.5rem; }
 }
 
-// Calendar sync status
 .sync-status {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  
-  .sync-icon {
-    width: 1rem;
-    height: 1rem;
-    
-    &.syncing {
-      animation: spin 1s linear infinite;
-    }
-  }
+  .sync-icon { width: 1rem; height: 1rem; &.syncing { animation: spin 1s linear infinite; } }
 }
 
 @keyframes spin {
@@ -340,206 +632,169 @@ body {
   to { transform: rotate(360deg); }
 }
 
-// Lock protocol badges
 .protocol-badge {
-  &.zwave {
-    background: rgba($info, 0.2);
-    color: lighten($info, 10%);
-  }
-  
-  &.zigbee {
-    background: rgba($success, 0.2);
-    color: lighten($success, 10%);
-  }
-  
-  &.wifi {
-    background: rgba($secondary, 0.2);
-    color: lighten($secondary, 10%);
-  }
+  &.zwave { @include ha-status(var(--ha-info)); }
+  &.zigbee { @include ha-status(var(--ha-success)); }
+  &.wifi { @include ha-status(var(--ha-purple)); }
 }
 
-// Empty state
+// Empty state (Home Assistant's ha-empty-state): centered, 500px max, 64px icon.
 .empty-state {
   text-align: center;
+  max-width: 500px;
+  margin: 0 auto;
   padding: 3rem 1rem;
-  color: var(--glm-text-muted);
-  
-  .empty-icon {
-    font-size: 4rem;
-    margin-bottom: 1rem;
-    opacity: 0.5;
-  }
-  
-  .empty-title {
-    font-family: var(--bs-font-monospace);
-    font-size: 1.25rem;
-    margin-bottom: 0.5rem;
-  }
-  
-  .empty-description {
-    font-size: 0.875rem;
-    margin-bottom: 1.5rem;
-  }
+  color: var(--ha-text-secondary);
+  .empty-icon { font-size: 4rem; line-height: 1; margin-bottom: 1rem; opacity: 0.6; }
+  .empty-title { font-size: 1.25rem; font-weight: 500; color: var(--ha-text-primary); margin-bottom: 0.5rem; }
+  .empty-description { font-size: 0.875rem; margin-bottom: 1.5rem; }
 }
 
-
-
-
 // ---------------------------------------------------------------------------
-// Lock PIN Management (slot map)
+// Lock PIN management (slot map)
 
 .slot-map {
-  color: $body-color;
+  color: var(--ha-text-primary);
 
   .sm-intro { max-width: 640px; font-size: 14px; }
-  .sm-muted { color: var(--glm-text-muted); }
-  a { color: $secondary; }
+  .sm-muted { color: var(--ha-text-secondary); }
+  a { color: var(--ha-link); }
 
   .sm-loading {
-    background: var(--glm-surface); border: 1px solid var(--glm-border); border-radius: 12px;
+    background: var(--ha-card-bg); border: 1px solid var(--ha-divider); border-radius: 12px;
     padding: 12px 16px; margin-bottom: 16px;
-    .progress { background: $body-bg; }
-    .progress-bar { background-color: $primary; }
   }
 
   .sm-legend {
-    display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 12px; color: $body-color;
+    display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 12px; color: var(--ha-text-primary);
     > span { display: flex; align-items: center; gap: 6px; }
   }
   .sm-swatch { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
 
   .sm-grid-card {
-    flex: 999 1 640px; min-width: 0; background: var(--glm-surface); border: 1px solid var(--glm-border);
-    border-radius: 14px; overflow-x: auto;
+    flex: 999 1 640px; min-width: 0; background: var(--ha-card-bg); border: 1px solid var(--ha-divider);
+    border-radius: 12px; overflow-x: auto;
   }
   .sm-grid { min-width: 560px; }
   .sm-row { display: grid; gap: 8px; align-items: stretch; }
   .sm-head {
-    padding: 14px 14px 10px; border-bottom: 1px solid var(--glm-border);
-    position: sticky; top: 0; background: var(--glm-surface); z-index: 1;
+    padding: 16px 16px 12px; border-bottom: 1px solid var(--ha-divider);
+    position: sticky; top: 0; background: var(--ha-card-bg); z-index: 1;
   }
-  .sm-body { padding: 8px 14px 14px; display: flex; flex-direction: column; gap: 6px; }
+  .sm-body { padding: 8px 16px 16px; display: flex; flex-direction: column; gap: 6px; }
   .sm-slotno {
-    font-size: 13px; color: var(--glm-text-muted); font-family: var(--bs-font-monospace);
+    font-size: 13px; color: var(--ha-text-secondary);
     font-variant-numeric: tabular-nums; align-self: center; text-align: right; padding-right: 6px;
   }
   .sm-band {
-    margin: 10px 0 2px; padding: 8px 10px; border-radius: 8px;
-    background: rgba($secondary, 0.12); border: 1px solid rgba($secondary, 0.35);
-    color: lighten($secondary, 25%); font-size: 13px; font-weight: 600;
+    margin: 12px 0 4px; padding: 8px 12px; border-radius: 8px;
+    background: color-mix(in srgb, var(--ha-primary) 10%, transparent);
+    border-left: 4px solid var(--ha-primary);
+    color: var(--ha-text-primary); font-size: 13px; font-weight: 500;
   }
   .sm-num { width: 64px; }
 
   .sm-cell {
-    text-align: left; min-height: 44px; padding: 5px 8px; border-radius: 8px; cursor: pointer;
+    text-align: left; min-height: 44px; padding: 6px 8px; border-radius: 8px; cursor: pointer;
     min-width: 0; position: relative; font: inherit;
-    transition: filter 0.1s;
-    &:hover { filter: brightness(1.15); }
-    &:focus-visible { outline: 3px solid $primary; outline-offset: 2px; }
+    transition: filter 0.1s, background-color 0.1s;
+    &:hover { filter: brightness(0.96); }
+    &:focus-visible { outline: 2px solid var(--ha-primary); outline-offset: 2px; }
   }
-  .sm-label { display: block; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  [data-bs-theme='dark'] & .sm-cell:hover { filter: brightness(1.15); }
+  .sm-label { display: block; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sm-sub { display: block; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.85; min-height: 1em; }
   .sm-was { display: block; font-size: 10px; opacity: 0.8; font-style: italic; }
   .sm-write { margin-right: 4px; }
   .sm-warn {
     display: inline-block; width: 14px; height: 14px; line-height: 14px; text-align: center;
-    border-radius: 50%; background: $warning; color: $body-bg; font-size: 10px; margin-right: 4px;
+    border-radius: 50%; background: var(--ha-warning); color: #141414; font-size: 10px; margin-right: 4px;
   }
-  .sm-selected { box-shadow: 0 0 0 3px $primary; }
-  .sm-conflict { box-shadow: 0 0 0 2px $danger; }
-  .sm-selected.sm-conflict { box-shadow: 0 0 0 2px $danger, 0 0 0 5px $primary; }
-  .sm-dim { opacity: 0.3; }
+  .sm-selected { box-shadow: 0 0 0 2px var(--ha-card-bg), 0 0 0 4px var(--ha-primary); }
+  .sm-conflict { box-shadow: 0 0 0 2px var(--ha-error); }
+  .sm-selected.sm-conflict { box-shadow: 0 0 0 2px var(--ha-error), 0 0 0 4px var(--ha-primary); }
+  .sm-dim { opacity: 0.35; }
 
-  // Cell kinds, tuned for the dark theme. Text/background pairs keep >= 4.5:1.
+  // Cell kinds. Filled kinds use white text on fills dark enough for 4.5:1;
+  // tinted kinds use primary text.
   @mixin kind($bg, $fg, $border) { background: $bg; color: $fg; border: $border; }
-  .sm-empty      { @include kind($body-bg, #94a3b8, 1px solid $border-color); }
-  .sm-guestfree  { @include kind(rgba($secondary, 0.08), #7dd3fc, 1px dashed rgba($secondary, 0.5)); }
-  .sm-guest      { @include kind(#0369a1, #f0f9ff, 1px solid $secondary); }
-  .sm-static     { @include kind(#047857, #ecfdf5, 1px solid $success); }
-  .sm-unimported { @include kind(rgba($primary, 0.14), #fcd34d, 1px solid $primary); }
-  .sm-hidden     { @include kind(#475569, #f1f5f9, 1px solid #64748b); }
-  .sm-reserved   { @include kind(rgba($info, 0.16), #c7d2fe, 1px solid $info); }
-  .sm-unknown    { @include kind(transparent, #94a3b8, 1px dashed #475569); }
+  .sm-empty      { @include kind(var(--ha-card-bg), var(--ha-text-secondary), 1px solid var(--ha-divider)); }
+  .sm-guestfree  { @include kind(color-mix(in srgb, var(--ha-primary) 6%, transparent), var(--ha-link), 1px dashed color-mix(in srgb, var(--ha-primary) 55%, transparent)); }
+  .sm-guest      { @include kind(var(--ha-primary-strong), #ffffff, 1px solid var(--ha-primary-strong)); }
+  .sm-static     { @include kind(var(--ha-success-strong), #ffffff, 1px solid var(--ha-success-strong)); }
+  .sm-unimported { @include kind(color-mix(in srgb, var(--ha-warning) 16%, transparent), var(--ha-text-primary), 1px solid var(--ha-warning)); }
+  .sm-hidden     { @include kind(var(--ha-bg-secondary), var(--ha-text-primary), 1px solid var(--ha-text-disabled)); }
+  .sm-reserved   { @include kind(color-mix(in srgb, var(--ha-purple) 16%, transparent), var(--ha-text-primary), 1px solid var(--ha-purple)); }
+  .sm-unknown    { @include kind(transparent, var(--ha-text-secondary), 1px dashed var(--ha-text-disabled)); }
 
   .sm-side { flex: 1 1 320px; min-width: 280px; display: flex; flex-direction: column; gap: 16px; }
   .sm-panel {
-    background: var(--glm-surface); border: 1px solid var(--glm-border); border-radius: 14px;
-    padding: 18px; color: $body-color;
-    p { color: $body-color; }
-    code { color: $primary; }
+    background: var(--ha-card-bg); border: 1px solid var(--ha-divider); border-radius: 12px;
+    padding: 16px; color: var(--ha-text-primary);
+    p { color: var(--ha-text-primary); }
   }
   .sm-decided {
-    padding: 10px 12px; border-radius: 10px; background: rgba($success, 0.12);
-    border: 1px solid rgba($success, 0.35); color: #6ee7b7; font-size: 14px; margin-bottom: 10px;
+    padding: 8px 12px; border-radius: 4px; font-size: 14px; margin-bottom: 12px;
+    background: color-mix(in srgb, var(--ha-success) 12%, transparent);
+    border-left: 4px solid var(--ha-success); color: var(--ha-text-primary);
   }
   .sm-target { min-height: 40px; font-size: 14px; }
-  .sm-hint { font-size: 11px; color: var(--glm-text-muted); width: 90px; }
-  .sm-sumrow { font-size: 14px; padding: 6px 0; border-bottom: 1px solid var(--glm-border); }
+  .sm-hint { font-size: 11px; color: var(--ha-text-secondary); width: 90px; }
+  .sm-sumrow { font-size: 14px; padding: 6px 0; border-bottom: 1px solid var(--ha-divider); }
 
-  .sm-btn-import {
-    background: $success; color: $body-bg; font-weight: 600; border: 0;
-    &:hover { background: lighten($success, 8%); color: $body-bg; }
-  }
-  .sm-btn-reserve {
-    border: 1px solid $info; background: rgba($info, 0.12); color: #c7d2fe; font-weight: 600;
-    &:hover { background: rgba($info, 0.25); color: #e0e7ff; }
-  }
-  .sm-btn-scan {
-    border: 1px solid $secondary; background: rgba($secondary, 0.1); color: #7dd3fc;
-    font-weight: 600; font-size: 12px; align-self: flex-start;
-    &:hover { background: rgba($secondary, 0.22); color: #bae6fd; }
-  }
-  .sm-danger-panel { border-color: rgba($danger, 0.6); }
-  .sm-badge-warn { background: rgba($warning, 0.2); color: #fcd34d; border: 1px solid $warning; }
-  .sm-btn-danger {
-    border: 1px solid $danger; background: rgba($danger, 0.1); color: #fca5a5; font-weight: 600;
-    &:hover { background: rgba($danger, 0.22); color: #fecaca; }
-  }
+  // Action buttons on the side panel (pill, Home Assistant appearances).
+  .sm-btn-import { @extend .btn-success; }
+  .sm-btn-reserve { @include ha-outlined(var(--ha-purple)); }
+  .sm-btn-scan { @include ha-outlined(var(--ha-link)); font-size: 12px; align-self: flex-start; }
+  .sm-btn-danger { @include ha-outlined(var(--ha-error)); }
+  .sm-danger-panel { border-color: color-mix(in srgb, var(--ha-error) 60%, transparent); }
+  .sm-badge-warn { @include ha-status(var(--ha-warning)); }
 }
 
 // ---------------------------------------------------------------------------
 // Live lock status (dashboard cards, Locks page details)
 
 .lock-card {
-  &.has-alert { border-color: rgba($danger, 0.7); }
+  &.has-alert { border-color: color-mix(in srgb, var(--ha-error) 60%, transparent); }
 }
 .lock-state {
-  font-size: 0.8rem;
-  &.locked   { background: rgba($success, 0.18); color: #6ee7b7; border: 1px solid $success; }
-  &.unlocked { background: rgba($warning, 0.18); color: #fcd34d; border: 1px solid $warning; }
-  &.jammed   { background: rgba($danger, 0.2); color: #fca5a5; border: 1px solid $danger; }
-  &.pending  { background: rgba($secondary, 0.15); color: #7dd3fc; border: 1px solid $secondary; }
-  &.offline  { background: rgba(#64748b, 0.2); color: #cbd5e1; border: 1px solid #64748b; }
+  font-size: 0.75rem;
+  &.locked   { @include ha-status(var(--ha-success)); }
+  &.unlocked { @include ha-status(var(--ha-warning)); }
+  &.jammed   { @include ha-status(var(--ha-error)); }
+  &.pending  { @include ha-status(var(--ha-info)); }
+  &.offline  { @include ha-status(var(--ha-text-disabled)); }
 }
 .lock-battery {
   display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums;
   .lock-battery-bar {
-    width: 36px; height: 10px; border: 1px solid #64748b; border-radius: 3px; overflow: hidden; display: inline-block;
-    > span { display: block; height: 100%; background: $success; }
+    width: 36px; height: 10px; border: 1px solid var(--ha-text-secondary); border-radius: 3px; overflow: hidden; display: inline-block;
+    > span { display: block; height: 100%; background: var(--ha-success); }
   }
-  &.mid .lock-battery-bar > span { background: $warning; }
-  &.low { color: #fca5a5; .lock-battery-bar > span { background: $danger; } }
+  &.mid .lock-battery-bar > span { background: var(--ha-warning); }
+  &.low { color: var(--ha-error); .lock-battery-bar > span { background: var(--ha-error); } }
 }
 .lock-alerts .badge { font-weight: 500; }
-.lock-details > td { background: rgba($body-bg, 0.6); }
+.lock-details > td { background: var(--ha-bg); }
 .lock-event-list li { padding: 2px 0; }
-.lock-note { color: #7dd3fc; }
+.lock-note { color: var(--ha-link); }
 .slot-map .sm-range-card, .sm-range-card {
-  padding: 10px 14px; border: 1px solid rgba(#64748b, 0.5); border-radius: 8px; background: rgba(#0f172a, 0.35);
+  padding: 12px 16px; border: 1px solid var(--ha-divider); border-radius: 12px; background: var(--ha-card-bg);
 }
 
 // Dashboard cards that open a page
 .dash-card {
   cursor: pointer;
-  transition: box-shadow .15s ease, transform .15s ease;
-  &:hover, &:focus-visible { box-shadow: 0 .25rem .75rem rgba(0, 0, 0, .12); transform: translateY(-1px); outline: none; }
-  .dash-open { color: var(--bs-secondary-color); font-size: 1.25rem; line-height: 1; }
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+  &:hover, &:focus-visible { background: color-mix(in srgb, var(--ha-text-primary) 3%, var(--ha-card-bg)); border-color: var(--ha-text-disabled); outline: none; }
+  &:focus-visible { outline: 2px solid var(--ha-primary); outline-offset: 2px; }
+  .dash-open { color: var(--ha-text-secondary); font-size: 1.25rem; line-height: 1; }
   .list-group-item { background: transparent; }
 }
-.dash-big { font-size: 1.35rem; font-weight: 600; line-height: 1.3; }
-.dash-attn li + li { margin-top: .35rem; }
+.dash-big { font-size: 1.25rem; font-weight: 500; line-height: 1.3; }
+.dash-attn li + li { margin-top: 0.35rem; }
 .dash-dot {
-  display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; margin-right: .4rem; vertical-align: middle;
-  &.on { background: var(--bs-success); }
-  &.off { background: var(--bs-secondary-bg); border: 1px solid var(--bs-secondary-color); }
+  display: inline-block; width: 0.55rem; height: 0.55rem; border-radius: 50%; margin-right: 0.4rem; vertical-align: middle;
+  &.on { background: var(--ha-success); }
+  &.off { background: transparent; border: 1px solid var(--ha-text-secondary); }
 }

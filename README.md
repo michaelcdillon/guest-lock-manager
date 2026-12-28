@@ -7,12 +7,20 @@ A Home Assistant addon that automates door lock PIN management for short-term re
 - **Calendar guest codes**: Subscribe to Airbnb, VRBO, or any iCal calendar. Each stay's code goes on the locks at check-in and comes off at checkout, with per-booking early check-in and late checkout
 - **Code choices per calendar**: check-in day + phone last 4, phone last 4 only, stay dates, derived from the confirmation code, or random (always unique)
 - **Static PINs**: Codes for family, cleaners and maintenance, always on or on a weekly schedule, with a per-lock slot and a "Check locks" read-back
-- **Lock PIN Management**: every slot on every lock, a shared guest range, and which locks get guest codes
+- **Lock PIN management**: every slot on every lock, a shared guest range, and which locks get guest codes
 - **Dashboard**: current and next guest, lock health, things needing attention, upcoming stays and recent lock activity
 - **Live lock status**: state, battery, Z-Wave node status, lock/unlock and refresh, and an alert for a lock that stops confirming code changes
 - **Notifications**: Home Assistant notifications when codes go on or come off, or something fails (never including the code)
 - **API tokens**: access outside the Home Assistant sidebar needs a token with read, lock-control or full scope
 - **Battery efficient**: direct Z-Wave JS integration batches writes and reads cached values instead of waking locks, and failing writes are retried on a growing schedule instead of every minute (Zigbee locks are written through Home Assistant)
+
+## Appearance
+
+The interface follows Home Assistant's design language
+(https://contributors.home-assistant.io/design/): Home Assistant's default
+light and dark colors, Roboto (bundled, no external font requests), 12px cards,
+pill-shaped buttons and sentence case. Light or dark follows the device's
+setting, not the Home Assistant profile or a custom Home Assistant theme.
 
 ## Architecture
 
@@ -66,10 +74,10 @@ gets an entry there.
 
 ### Configure a Calendar
 
-1. In **Locks → Lock PIN Management**, turn on **guest codes** for the locks guests should use (new locks start off)
-2. Navigate to **Calendars** and click **Add Calendar**
+1. In **Locks → Lock PIN management**, turn on **guest codes** for the locks guests should use (new locks start off)
+2. Navigate to **Calendars** and click **Add calendar**
 3. Paste your iCal URL from Airbnb/VRBO and choose how guest codes are made
-4. Save; the calendar syncs on its interval (or click **Sync Now**)
+4. Save; the calendar syncs on its interval (or click **Sync now**)
 
 All calendars share the locks that have guest codes turned on. Blocked dates
 ("Airbnb (Not available)", "Blocked") are ignored.
@@ -106,7 +114,7 @@ listing's check-in instructions.
 Many locks enforce an exact code length. Schlage/Allegion locks, for example, have a
 **User Code PIN Length** setting (4-8 digits) and silently refuse codes of any
 other length. The addon reads each lock's length from Z-Wave JS, without waking
-the lock, and shows it on the **Locks** page and in **Lock PIN Management**.
+the lock, and shows it on the **Locks** page and in **Lock PIN management**.
 
 - All calendars share one group of locks, and each guest gets one code for
   every lock. Guest codes use the **shortest PIN length among your locks**
@@ -117,19 +125,19 @@ the lock, and shows it on the **Locks** page and in **Lock PIN Management**.
   lock they're assigned to.
 - **Settings → Minimum/Maximum guest PIN length** only applies while no lock
   reports a PIN length.
-- **Change PIN length** (Lock PIN Management, per lock) writes the lock's
+- **Change PIN length** (Lock PIN management, per lock) writes the lock's
   length setting. The lock deletes **every** code on it when the length
   changes, so you must type the lock's name to confirm. Afterwards the addon
   re-reads every slot and writes its managed PINs again at the new length.
 
 ### Slots
 
-All slot settings live on **Locks → Lock PIN Management**:
+All slot settings live on **Locks → Lock PIN management**:
 
 - **Locks that get guest codes**: a switch per lock. Newly discovered locks start off. Turning a lock off clears its guest codes from the lock (after a confirmation); turning it on gives current and upcoming guests a slot on it. The guest code length is the shortest length among the locks that get guest codes.
 - **Guest range**: one range of slots (default: the top 10) used for calendar guest PINs on every lock. A lock with fewer slots uses the part of the range that fits; a lock with none in range gets no guest PINs. Changing the range moves upcoming stays whose codes aren't on the locks yet into the new range at once (also when a lock stops taking guest codes); codes already on a lock, and stays in progress, keep their slots.
 - **Static PINs** go outside the guest range. The static PIN form suggests the first free slot on each selected lock and flags slots that are taken; you can pick a different slot per lock.
-- **Total slots** is read from Z-Wave locks. For a lock that doesn't report it, set it on Lock PIN Management.
+- **Total slots** is read from Z-Wave locks. For a lock that doesn't report it, set it on Lock PIN management.
 - **Checking static PINs**: "Check locks" on a static PIN card reads its slot back from each lock (this wakes the locks). A missing or different code marks that lock *mismatch*, and the add-on leaves it alone until you press **Re-write**. Locks that hide codes can only confirm the slot holds *a* code.
 - The Locks page shows a summary per lock (slots, guest range, PINs in use) and only lets you rename a lock.
 
@@ -224,10 +232,10 @@ page; clearing the Settings field returns to discovery.
 
 ### Lock alerts
 
-The lock cards and Lock PIN Management show alerts for a lock:
+The lock cards and Lock PIN management show alerts for a lock:
 
 - **Not confirming code changes**: recent writes got no answer when read back,
-  so codes may not be on the lock and its slots on Lock PIN Management may be
+  so codes may not be on the lock and its slots on Lock PIN management may be
   out of date. The alert says when the next attempt is due. See
   *Troubleshooting*.
 - **Replace battery soon / now**: shown only while the lock reports a battery
@@ -239,7 +247,7 @@ The lock cards and Lock PIN Management show alerts for a lock:
 
 ### Clearing slots
 
-In **Lock PIN Management**, *Clear slot* deletes a code from a lock: a code the
+In **Lock PIN management**, *Clear slot* deletes a code from a lock: a code the
 addon doesn't manage (including one the lock hides, which can't be recovered),
 or a static PIN on that one lock. Clears are part of the reviewed changes and
 are listed for confirmation when you apply. Guest PIN slots are managed by
@@ -334,7 +342,7 @@ docker build -t guest-lock-manager:dev .
 │       ├── lock/            # HA integration, Z-Wave JS, lock monitor
 │       ├── notify/          # Home Assistant notifications
 │       ├── pin/             # Guest and static PIN reconcilers
-│       ├── slotmap/         # Lock PIN Management (slots, checks, clears)
+│       ├── slotmap/         # Lock PIN management (slots, checks, clears)
 │       ├── storage/         # SQLite repositories and migrations
 │       └── websocket/       # Real-time updates
 ├── frontend/

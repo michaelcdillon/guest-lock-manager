@@ -109,7 +109,7 @@ export interface Lock {
   name: string;
   protocol: string;
   total_slots: number;
-  /** @deprecated Old per-lock counts; slots are managed on Lock PIN Management. */
+  /** @deprecated Old per-lock counts; slots are managed on Lock PIN management. */
   guest_slots: number;
   /** @deprecated */
   static_slots: number;

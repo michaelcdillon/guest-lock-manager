@@ -1,5 +1,5 @@
 /**
- * Lock PIN Management (the slot map): every user code slot on every lock, what the add-on has assigned
+ * Lock PIN management (the slot map): every user code slot on every lock, what the add-on has assigned
  * to it, and codes already on the lock that the add-on doesn't manage. The
  * user picks slots to import, reserve or move, checks the After view, and
  * applies. Preview and apply run the same server-side computation.
@@ -260,8 +260,8 @@ function render(): string {
   return `
     <div class="d-flex flex-wrap align-items-end justify-content-between gap-3 mb-3">
       <div>
-        <div class="small mb-1"><a href="#locks" data-page="locks">Locks</a> <span class="sm-muted">›</span> <span class="sm-muted">Lock PIN Management</span></div>
-        <h1 class="mb-1">Lock PIN Management</h1>
+        <div class="small mb-1"><a href="#locks" data-page="locks">Locks</a> <span class="sm-muted">›</span> <span class="sm-muted">Lock PIN management</span></div>
+        <h1 class="mb-1">Lock PIN management</h1>
         <p class="sm-muted mb-0 sm-intro">Every slot on every lock: calendar guest slots, static PINs, and codes
         already on the lock that the add-on doesn't manage. Pick slots to import, reserve or move, then check
         the After view before applying.</p>
@@ -686,7 +686,7 @@ function renderImportForm(lockId: string, slot: number, adopt: boolean): string 
   return `
     <label for="pinName" class="form-label small fw-semibold">Static PIN name</label>
     <input id="pinName" type="text" class="form-control mb-2" value="${esc(d.name)}" data-act="draft-name"
-      placeholder="e.g. Garage keypad – family">
+      placeholder="For example: Garage keypad, family">
     ${adopt ? `<label for="adoptCode" class="form-label small fw-semibold">Code on the lock</label>
       <input id="adoptCode" type="password" inputmode="numeric" autocomplete="off" class="form-control mb-2" placeholder="${lock.pin_length_source === 'config' ? `${lock.pin_length} digits` : '4-8 digits'}">` : ''}
     <div class="small fw-semibold mb-1">Locks and slots</div>

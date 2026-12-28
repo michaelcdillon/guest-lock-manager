@@ -29,7 +29,7 @@ export async function StaticPinList(): Promise<string> {
   if (error) {
     return `
       <div class="alert alert-danger">
-        <h4>Error Loading Static PINs</h4>
+        <h4>Couldn't load static PINs</h4>
         <p>${error}</p>
       </div>
     `;
@@ -40,7 +40,7 @@ export async function StaticPinList(): Promise<string> {
       <div class="d-flex justify-content-between align-items-center mb-4">
         <h1>Static PINs</h1>
         <button class="btn btn-primary" onclick="showAddPinModal()">
-          + Add Static PIN
+          + Add static PIN
         </button>
       </div>
 
@@ -49,7 +49,7 @@ export async function StaticPinList(): Promise<string> {
           <div class="card-body">
             <div class="empty-state">
               <div class="empty-icon">🔢</div>
-              <div class="empty-title">No Static PINs</div>
+              <div class="empty-title">No static PINs yet</div>
               <div class="empty-description">
                 Create static PINs for cleaners, maintenance staff, or family members with optional time restrictions.
               </div>
@@ -70,7 +70,7 @@ export async function StaticPinList(): Promise<string> {
         <div class="modal-dialog modal-lg">
           <div class="modal-content">
             <div class="modal-header">
-              <h5 class="modal-title" id="pinModalTitle">Add Static PIN</h5>
+              <h5 class="modal-title" id="pinModalTitle">Add static PIN</h5>
               <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
@@ -81,10 +81,10 @@ export async function StaticPinList(): Promise<string> {
                     <div class="mb-3">
                       <label class="form-label" for="pinName">Name</label>
                       <input type="text" class="form-control" id="pinName" 
-                             placeholder="e.g., Cleaner - Maria" required>
+                             placeholder="For example: Cleaner Maria" required>
                     </div>
                     <div class="mb-3">
-                      <label class="form-label" for="pinCode">PIN Code</label>
+                      <label class="form-label" for="pinCode">PIN code</label>
                       <input type="text" class="form-control" id="pinCode" inputmode="numeric"
                              placeholder="4-8 digits" pattern="[0-9]{4,8}" required>
                       <div class="form-text">Must match the PIN length of every selected lock (shown next to each lock).</div>
@@ -120,13 +120,13 @@ export async function StaticPinList(): Promise<string> {
                     <div class="form-check mb-3">
                       <input class="form-check-input" type="checkbox" id="alwaysActive">
                       <label class="form-check-label" for="alwaysActive">
-                        Always Active (no time restrictions)
+                        Always active (no time restrictions)
                       </label>
                     </div>
                   </div>
                   <div class="col-md-6">
                     <div id="scheduleSection">
-                      <label class="form-label">Access Schedule</label>
+                      <label class="form-label">Access schedule</label>
                       <div class="form-text mb-2">Select days and times when this PIN is valid</div>
                       ${DAYS.map((day, i) => `
                         <div class="d-flex align-items-center mb-2">
@@ -235,7 +235,7 @@ function renderPinCard(pin: StaticPin): string {
 
 function renderCardBody(pin: StaticPin, interactive: boolean): string {
   const scheduleText = pin.always_active 
-    ? 'Always Active' 
+    ? 'Always active' 
     : formatSchedule(pin.schedules || []);
 
   return `

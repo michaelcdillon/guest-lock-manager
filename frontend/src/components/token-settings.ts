@@ -71,7 +71,7 @@ export async function initTokenSettings(): Promise<void> {
       </tr>`).join('')}</tbody></table></div>` : '<p class="small text-muted">No tokens yet.</p>'}
     <form class="row g-2 align-items-end" id="newTokenForm">
       <div class="col-md-4"><label class="form-label small" for="tokName">Name</label>
-        <input class="form-control form-control-sm" id="tokName" placeholder="e.g. HA dashboard" required maxlength="60"></div>
+        <input class="form-control form-control-sm" id="tokName" placeholder="For example: Home Assistant dashboard" required maxlength="60"></div>
       <div class="col-md-3"><label class="form-label small" for="tokScope">Access</label>
         <select class="form-select form-select-sm" id="tokScope">
           ${SCOPES.map(([v, l, h]) => `<option value="${v}" title="${esc(h)}">${l}</option>`).join('')}

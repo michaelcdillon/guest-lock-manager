@@ -36,15 +36,20 @@ const notifications = new Notifications();
 /**
  * Navigate to a page by name.
  */
+let navSeq = 0;
+
 async function navigateTo(pageName: string): Promise<void> {
   const pageContent = document.getElementById('page-content');
   if (!pageContent) return;
+  // A later navigation replaces this one: its result must not overwrite the
+  // newer page (or leave the tabs pointing at another page).
+  const seq = ++navSeq;
 
   // Show loading state
   pageContent.innerHTML = `
     <div class="text-center py-5">
       <div class="spinner-border text-primary" role="status">
-        <span class="visually-hidden">Loading...</span>
+        <span class="visually-hidden">Loading…</span>
       </div>
     </div>
   `;
@@ -60,21 +65,24 @@ async function navigateTo(pageName: string): Promise<void> {
   const pageLoader = pages[pageName];
   if (pageLoader) {
     try {
-      pageContent.innerHTML = await pageLoader();
+      const html = await pageLoader();
+      if (seq !== navSeq) return;
+      pageContent.innerHTML = html;
       setupPageListeners(pageName);
     } catch (error) {
       console.error(`Error loading page ${pageName}:`, error);
+      if (seq !== navSeq) return;
       pageContent.innerHTML = `
         <div class="alert alert-danger">
-          <h4>Error Loading Page</h4>
-          <p>Failed to load ${pageName}. Please try again.</p>
+          <h4>Couldn't load this page</h4>
+          <p>Reload the page to try again. If it keeps failing, check the add-on's log.</p>
         </div>
       `;
     }
   } else {
     pageContent.innerHTML = `
       <div class="alert alert-warning">
-        <h4>Page Not Found</h4>
+        <h4>Page not found</h4>
         <p>The page "${pageName}" does not exist.</p>
       </div>
     `;
@@ -117,7 +125,7 @@ async function init(): Promise<void> {
 
   // Set up navigation handlers
   // Delegated, so links and buttons inside page content (e.g. the Locks
-  // page's "Lock PIN Management" button) navigate too.
+  // page's "Lock PIN management" button) navigate too.
   document.addEventListener('click', (e) => {
     const link = (e.target as HTMLElement).closest<HTMLElement>('[data-page]');
     const pageName = link?.getAttribute('data-page');
@@ -129,7 +137,7 @@ async function init(): Promise<void> {
 
   // Handle browser back/forward
   window.addEventListener('popstate', (e) => {
-    const pageName = e.state?.page || 'dashboard';
+    const pageName = e.state?.page || window.location.hash.slice(1) || 'dashboard';
     navigateTo(pageName);
   });
 
@@ -153,8 +161,8 @@ async function init(): Promise<void> {
     console.error('API health check failed:', error);
     notifications.show({
       level: 'error',
-      title: 'Connection Error',
-      message: 'Failed to connect to the API server.',
+      title: 'Can\'t reach the add-on',
+      message: 'The add-on\'s server didn\'t answer. Check that the add-on is running, then reload the page.',
       dismissible: true,
     });
   }
