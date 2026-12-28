@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/guest-lock-manager/backend/internal/storage"
 )
 
@@ -57,9 +56,14 @@ func NewMonitor(mgr *Manager, db *storage.DB) *Monitor {
 	return &Monitor{mgr: mgr, db: db, nodes: map[int]*nodeSnap{}, lockOf: map[int]string{}}
 }
 
-// Run listens to Z-Wave JS until ctx ends, reconnecting after errors.
+// Connected reports whether the shared Z-Wave JS connection is up, and its address.
+func (m *Monitor) Connected() (bool, string) { return m.mgr.zwaveClient.Connected() }
+
+// Run follows Z-Wave JS events until ctx ends. The shared connection
+// reconnects by itself; after each drop the monitor resubscribes and reloads
+// the state.
 func (m *Monitor) Run(ctx context.Context) {
-	backoff := 5 * time.Second
+	backoff := 2 * time.Second
 	for ctx.Err() == nil {
 		start := time.Now()
 		err := m.listen(ctx)
@@ -70,15 +74,15 @@ func (m *Monitor) Run(ctx context.Context) {
 			return
 		}
 		if time.Since(start) > time.Minute {
-			backoff = 5 * time.Second
+			backoff = 2 * time.Second
 		}
-		log.Printf("Lock monitor: Z-Wave JS connection ended (%v); reconnecting in %s", err, backoff)
+		log.Printf("Lock monitor: Z-Wave JS events stopped (%v); resubscribing in %s", err, backoff)
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(backoff):
 		}
-		if backoff < 2*time.Minute {
+		if backoff < 30*time.Second {
 			backoff *= 2
 		}
 	}
@@ -98,15 +102,14 @@ type zwValue struct {
 
 func (m *Monitor) listen(ctx context.Context) error {
 	c := m.mgr.zwaveClient
-	conn, _, err := c.connect(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	defer stop()
+	// Subscribe before asking for the state so no event falls in between.
+	events, unsubscribe := c.Subscribe()
+	defer unsubscribe()
 
-	res, err := c.sendResult(ctx, conn, map[string]any{"command": "start_listening"})
+	// Waits for the shared connection (which reconnects by itself).
+	wctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	res, err := c.Invoke(wctx, map[string]any{"command": "start_listening"})
+	cancel()
 	if err != nil {
 		return fmt.Errorf("start_listening: %w", err)
 	}
@@ -139,13 +142,15 @@ func (m *Monitor) listen(ctx context.Context) error {
 	log.Printf("Lock monitor: listening to Z-Wave JS events (%d nodes)", len(state.State.Nodes))
 
 	for {
-		_ = conn.SetReadDeadline(time.Time{})
-		_, data, err := conn.ReadMessage()
-		if err != nil {
-			if websocket.IsCloseError(err, websocket.CloseNormalClosure) {
-				return nil
+		var data []byte
+		select {
+		case <-ctx.Done():
+			return nil
+		case d, ok := <-events:
+			if !ok {
+				return errConnLost
 			}
-			return err
+			data = d
 		}
 		var msg struct {
 			Type  string `json:"type"`

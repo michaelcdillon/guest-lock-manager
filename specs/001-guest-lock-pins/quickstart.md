@@ -52,7 +52,10 @@ go test ./...
 # Point at a Home Assistant instance
 export HA_URL="http://homeassistant.local:8123"
 export HA_TOKEN="your-long-lived-access-token"
-export ZWAVE_JS_UI_WS_URL="ws://homeassistant.local:3000"   # optional, for direct Z-Wave
+# Optional, for direct Z-Wave. Without it the server is discovered: Home
+# Assistant's Z-Wave JS integration is asked for its address, but an add-on
+# hostname it reports only resolves inside Home Assistant, so set it here.
+export ZWAVE_JS_UI_WS_URL="ws://homeassistant.local:3000"
 
 # Treat requests from this machine like the HA sidebar (no API token needed).
 # Only for local development: in the add-on only the Supervisor is trusted.
@@ -70,7 +73,8 @@ go run ./cmd/server -data ./data -addr :8099 -static ../frontend/dist
 |----------|----------|---------|-------------|
 | `HA_URL` | Outside the add-on | `http://supervisor/core` | Home Assistant base URL |
 | `HA_TOKEN` | Outside the add-on | `SUPERVISOR_TOKEN` | Long-lived access token (the add-on uses the Supervisor token) |
-| `ZWAVE_JS_UI_WS_URL` | No | add-on option | Z-Wave JS server WebSocket URL, for direct Z-Wave reads/writes |
+| `ZWAVE_JS_UI_WS_URL` | No | discovered | Z-Wave JS server WebSocket URL, for direct Z-Wave reads/writes. Used when neither the add-on option nor Settings sets one; with none of the three, the address is discovered |
+| `ZWAVE_JS_UI_CANDIDATES` | No | - | Comma-separated extra addresses for discovery to try, after the one Home Assistant reports and before `ws://core-zwave-js:3000` and `ws://localhost:3000` |
 | `ZWAVE_JS_UI_API_KEY` | No | - | API key, if your Z-Wave JS server needs one |
 | `ZIGBEE2MQTT_URL` | No | `http://localhost:8080` | Only used to detect Zigbee2MQTT |
 | `GLM_INGRESS_PROXY_IP` | No | `172.30.32.2` | Peer address trusted as the HA sidebar (ingress); everything else needs an API token |

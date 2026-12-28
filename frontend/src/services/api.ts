@@ -234,7 +234,13 @@ export interface Settings {
   checkout_time: string;
   battery_efficient_mode: string;
   batch_window_seconds: string;
+  /** Saved URL; "" = discover automatically. */
   zwave_js_ui_ws_url: string;
+  /** Read-only: the Z-Wave JS server address in use and how it was chosen. */
+  zwave_js_ui_ws_url_effective?: string;
+  zwave_js_ui_ws_url_auto?: boolean;
+  zwave_js_ui_ws_url_from_option?: boolean;
+  zwave_connected?: boolean;
 }
 
 /** Lock activity */

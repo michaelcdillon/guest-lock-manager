@@ -1,7 +1,8 @@
 // Command zwtest exercises the Z-Wave JS server user-code path directly,
 // without Home Assistant or the add-on, for fast protocol iteration.
 //
-//	zwtest [-url ws://host:3000] info
+//	zwtest discover                   # find the server (Home Assistant, then usual addresses); no lock traffic
+//	zwtest [-url ws://host:3000] info # without -url the server is discovered
 //	zwtest nodes                      # list nodes; marks ones with User Code CC (99)
 //	zwtest codes <nodeId> [-show]     # user codes cached by Z-Wave JS (no radio traffic; masked unless -show)
 //	zwtest get   <nodeId> <slot>      # read a slot (wakes the lock)
@@ -28,6 +29,10 @@ func main() {
 	flag.Parse()
 	if *url != "" {
 		lock.SetZWaveJSUIURL(*url)
+	} else {
+		// Ask Home Assistant's Z-Wave JS integration first (needs SUPERVISOR_TOKEN,
+		// or HA_URL + HA_TOKEN).
+		lock.SetZWaveURLSource(lock.NewHAClient(lock.DefaultConfig()).ZWaveServerURL)
 	}
 	args := flag.Args()
 	if len(args) == 0 {
@@ -41,6 +46,18 @@ func main() {
 
 	var err error
 	switch args[0] {
+	case "discover":
+		ha := lock.NewHAClient(lock.DefaultConfig())
+		if u, herr := ha.ZWaveServerURL(ctx); herr != nil {
+			fmt.Printf("home assistant: %v\n", herr)
+		} else {
+			fmt.Printf("home assistant: Z-Wave JS integration uses %s\n", u)
+		}
+		var found string
+		found, err = lock.DiscoverZWaveJSUIURL(ctx)
+		if err == nil {
+			fmt.Printf("discovered: %s\n", found)
+		}
 	case "info":
 		var srv, drv string
 		var lo, hi int

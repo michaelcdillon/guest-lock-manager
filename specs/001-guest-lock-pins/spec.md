@@ -28,6 +28,28 @@ The add-on now behaves as follows where it differs from the first draft below
 - **Added since the draft**: Guests page, dashboard, live lock status and
   lock/unlock, Check locks for static PINs, scheduled static PINs cleared outside
   their windows, Home Assistant notifications, API tokens for non-sidebar access.
+- **Changes on 2026-12-23 to 2026-12-27** (versions 0.1.1 to 0.3.0):
+  - The sidebar panel is named "Guest Lock Manager" and shown to every Home
+    Assistant user, not only administrators.
+  - A "phone last 4 only" code method gives the phone last 4 without the
+    check-in day, whatever the lock's code length.
+  - Any lock with a Z-Wave JS node is written directly through Z-Wave JS; the
+    Home Assistant fallback uses the `zwave_js` services.
+  - A Z-Wave write counts as done only when the lock confirms it on read-back.
+    Failing writes are retried on a growing schedule (5 min to 6 h) instead of
+    on every scheduler pass, and a lock that stops confirming writes is flagged.
+  - Changing the guest range moves upcoming stays whose codes aren't written yet.
+  - Cancelled bookings are hidden from the Guests page by default.
+  - A lock's "replace battery" status is ignored while its battery level is 50%
+    or more, and unknown-event notifications (value 254) are not shown.
+  - The Z-Wave JS server address is discovered when no URL is set: Home
+    Assistant's Z-Wave JS integration is asked which server it uses, then
+    `ws://core-zwave-js:3000` and `ws://localhost:3000` are tried. One shared,
+    kept-alive websocket connection carries every Z-Wave JS command and the
+    lock monitor's events (0.3.0).
+  - Airbnb's "suggested door code" is the guest's real phone last 4, which the
+    calendar feed doesn't carry since Airbnb introduced temporary phone numbers
+    (late October 2026); the phone methods can't reproduce it.
 - **Not implemented**: estimated battery impact (FR-021), direct Zigbee2MQTT
   writes (Zigbee locks are written through Home Assistant), configurable phone
   patterns (FR-003 reads Airbnb's format).
@@ -255,14 +277,16 @@ a 1-week period.
   checkout times (Settings) and let the host set early check-in / late checkout per
   booking, refusing times that overlap the neighbouring stays
 - **FR-004b**: System MUST mark a booking cancelled and remove its code when it
-  disappears from its calendar, and ignore blocked dates
+  disappears from its calendar, and ignore blocked dates. Cancelled bookings
+  MUST be left out of the Guests page's default list
 
 **PIN Generation**
 - **FR-005**: Each calendar MUST choose one method for its guests' codes:
   1. **Phone**: check-in day + phone last 4, filled to the code length (default)
-  2. **Stay dates**: e.g. 6 digits = check-in month, check-in day, checkout day
-  3. **Confirmation code**: digits derived from the booking's confirmation code
-  4. **Random**
+  2. **Phone last 4 only**: the phone last 4 as-is, whatever the code length
+  3. **Stay dates**: e.g. 6 digits = check-in month, check-in day, checkout day
+  4. **Confirmation code**: digits derived from the booking's confirmation code
+  5. **Random**
   A code set by the host (Set code / New code) overrides the method and is kept.
 - **FR-006**: System MUST fall back to a random code, and say why, when the method
   can't produce one or its code is already in use
@@ -298,7 +322,12 @@ a 1-week period.
   entity services (protocol-agnostic via HA)
 - **FR-016**: System MUST track available PIN slots per lock and prevent over-allocation
 - **FR-017**: System MUST detect and utilize Z-Wave JS UI when present for direct 
-  Z-Wave communication
+  Z-Wave communication, discovering the server address (from Home Assistant's
+  Z-Wave JS integration, then the usual addresses) when none is configured, and
+  keeping one shared connection open for all commands and events
+- **FR-017a**: System MUST write every lock with a Z-Wave JS node directly through
+  Z-Wave JS, read each write back, and treat a write the lock doesn't confirm as
+  failed
 - **FR-018**: System MUST detect Zigbee2MQTT when present (Zigbee lock codes are
   written through Home Assistant; direct MQTT writes are not implemented)
 
@@ -308,17 +337,23 @@ a 1-week period.
 - **FR-020**: System MUST minimize lock wake-ups by scheduling non-urgent updates 
   during optimal windows (when lock is already awake for other operations, or 
   batched with other pending changes within a 30-second window)
+- **FR-020a**: System MUST space out retries of failing writes: a lock that
+  doesn't confirm writes is paused for 5 min, 15 min, 45 min, 2 h 15, then every
+  6 h, with one write at the end of each pause; any other failure pauses only its
+  slot. A user retry (refresh, retry clear, re-write) MUST try again at once
 - **FR-021**: *(Not implemented)* System MUST track and display estimated battery
   impact of operations
 
 **User Interface**
 - **FR-022**: System MUST provide a web-based configuration UI accessible from 
-  Home Assistant's addon panel
+  Home Assistant's addon panel, shown in the sidebar to every Home Assistant user
 - **FR-023**: System MUST display current PIN status for all managed locks
 - **FR-024**: System MUST provide notifications for errors and required actions
 - **FR-025**: System MUST allow manual override/addition of PINs for edge cases
 - **FR-026**: System MUST show live lock status (state, battery, Z-Wave node
-  status, recent activity) and allow lock/unlock and refresh
+  status, recent activity) and allow lock/unlock and refresh. It MUST flag a
+  lock that stops confirming code changes, and MUST NOT show a "replace battery"
+  status while the lock reports a battery level of 50% or more
 - **FR-027**: System MUST let the host check that a static PIN is on its locks and
   re-write a lock that doesn't match
 - **FR-028**: System MUST send Home Assistant notifications, per chosen notify

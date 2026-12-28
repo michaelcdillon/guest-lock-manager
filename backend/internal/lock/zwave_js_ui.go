@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -23,17 +22,22 @@ import (
 //  2. Client sends {"messageId", "command":"set_api_schema", "schemaVersion"}.
 //  3. Every command carries a client-chosen messageId; the server replies with
 //     {"type":"result", "messageId", "success", "result"|"errorCode"...}.
+//
+// All commands share one long-lived connection (see zwave_conn.go).
 type ZWaveJSUIClient struct {
 	apiKey  string
 	timeout time.Duration
 	seq     atomic.Uint64
+	zw      *zwaveConn
 }
 
 // NewZWaveJSUIClient builds a client using environment defaults.
 // ZWAVE_JS_UI_API_KEY optionally sets an Authorization bearer token.
 func NewZWaveJSUIClient() *ZWaveJSUIClient {
+	apiKey := getEnv("ZWAVE_JS_UI_API_KEY", "")
 	return &ZWaveJSUIClient{
-		apiKey: getEnv("ZWAVE_JS_UI_API_KEY", ""),
+		apiKey: apiKey,
+		zw:     newZWaveConn(apiKey),
 		// Locks are FLiRS devices; a supervised write can take several seconds.
 		timeout: 20 * time.Second,
 	}
@@ -125,28 +129,19 @@ func (e *zwaveCommandError) Error() string {
 	return fmt.Sprintf("zwave_js_ui error %s: %s", e.Code, e.Raw)
 }
 
-// run opens one session and tries the primary command, falling back to the
-// alternate shape if the server doesn't understand the first.
+// run tries the primary command, falling back to the alternate shape if the
+// server doesn't understand the first.
 func (c *ZWaveJSUIClient) run(ctx context.Context, nodeID int, op string, slot int, primary, fallback map[string]any) error {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
-
 	start := time.Now()
-	conn, wsURL, err := c.connect(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-
-	err = c.send(ctx, conn, primary)
+	_, err := c.Invoke(ctx, primary)
 	var cmdErr *zwaveCommandError
 	if err != nil && fallback != nil && asCmdErr(err, &cmdErr) &&
 		(cmdErr.Code == "unknown_command" || cmdErr.Code == "schema_incompatible") {
 		log.Printf("Z-Wave JS UI: %s not supported (%s); retrying with %s", primary["command"], cmdErr.Code, fallback["command"])
-		err = c.send(ctx, conn, fallback)
+		_, err = c.Invoke(ctx, fallback)
 	}
 	if err != nil {
-		return fmt.Errorf("user code %s node=%d slot=%d via %s: %w", op, nodeID, slot, wsURL, err)
+		return fmt.Errorf("user code %s node=%d slot=%d via %s: %w", op, nodeID, slot, GetZWaveJSUIURL(), err)
 	}
 
 	log.Printf("Z-Wave JS UI user code %s succeeded (node=%d slot=%d) in %v", op, nodeID, slot, time.Since(start))
@@ -161,113 +156,35 @@ func asCmdErr(err error, target **zwaveCommandError) bool {
 	return ok
 }
 
-// connect dials the server, consumes the version greeting and negotiates the API schema.
-func (c *ZWaveJSUIClient) connect(ctx context.Context) (*websocket.Conn, string, error) {
-	wsURL := GetZWaveJSUIURL()
-
-	header := http.Header{}
-	if c.apiKey != "" {
-		header.Set("Authorization", "Bearer "+c.apiKey)
-	}
-
-	conn, _, err := websocket.DefaultDialer.DialContext(ctx, wsURL, header)
-	if err != nil {
-		return nil, wsURL, fmt.Errorf("connect to Z-Wave JS UI (%s): %w", wsURL, err)
-	}
-
-	if dl, ok := ctx.Deadline(); ok {
-		_ = conn.SetReadDeadline(dl)
-		_ = conn.SetWriteDeadline(dl)
-	}
-
-	hello, err := readHello(conn, wsURL)
-	if err != nil {
-		conn.Close()
-		return nil, wsURL, err
-	}
-	log.Printf("Z-Wave JS UI connected: server=%s driver=%s schema=%d-%d",
-		hello.ServerVersion, hello.DriverVersion, hello.MinSchemaVersion, hello.MaxSchemaVersion)
-
-	if err := c.send(ctx, conn, map[string]any{
-		"command":       "set_api_schema",
-		"schemaVersion": hello.MaxSchemaVersion,
-	}); err != nil {
-		conn.Close()
-		return nil, wsURL, fmt.Errorf("set_api_schema(%d): %w", hello.MaxSchemaVersion, err)
-	}
-
-	return conn, wsURL, nil
-}
-
-// send writes a command with a fresh messageId and waits for its matching result.
-func (c *ZWaveJSUIClient) send(ctx context.Context, conn *websocket.Conn, cmd map[string]any) error {
-	_, err := c.sendResult(ctx, conn, cmd)
-	return err
-}
-
-// sendResult is send but also returns the raw "result" payload.
-func (c *ZWaveJSUIClient) sendResult(ctx context.Context, conn *websocket.Conn, cmd map[string]any) (json.RawMessage, error) {
-	id := fmt.Sprintf("glm-%d", c.seq.Add(1))
-	msg := make(map[string]any, len(cmd)+1)
-	for k, v := range cmd {
-		msg[k] = v
-	}
-	msg["messageId"] = id
-
-	if err := conn.WriteJSON(msg); err != nil {
-		return nil, fmt.Errorf("send %v: %w", cmd["command"], err)
-	}
-
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("waiting for %v result: %w", cmd["command"], err)
-		}
-		_, data, err := conn.ReadMessage()
-		if err != nil {
-			return nil, fmt.Errorf("read %v result: %w", cmd["command"], err)
-		}
-		var resp zwaveServerMessage
-		if err := json.Unmarshal(data, &resp); err != nil {
-			continue
-		}
-		if resp.Type != "result" || resp.MessageID != id {
-			// Events or unrelated messages; keep waiting for our result.
-			continue
-		}
-		if !resp.Success {
-			code := resp.ErrorCode
-			if code == "" {
-				code = "unknown"
-			}
-			return nil, &zwaveCommandError{Code: code, Raw: strings.TrimSpace(string(data))}
-		}
-		return resp.Result, nil
-	}
-}
-
-// ServerInfo connects and returns the server's version greeting details.
+// ServerInfo returns the connected server's version greeting details.
 func (c *ZWaveJSUIClient) ServerInfo(ctx context.Context) (server, driver string, minSchema, maxSchema int, err error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	conn, hello, err := c.dialHello(ctx)
+	hello, err := c.zw.info(ctx)
 	if err != nil {
 		return "", "", 0, 0, err
 	}
-	conn.Close()
 	return hello.ServerVersion, hello.DriverVersion, hello.MinSchemaVersion, hello.MaxSchemaVersion, nil
 }
 
-// Invoke runs a single raw command (messageId is added) and returns its result payload.
+// Invoke runs a single raw command on the shared connection (messageId is
+// added) and returns its result payload.
 func (c *ZWaveJSUIClient) Invoke(ctx context.Context, cmd map[string]any) (json.RawMessage, error) {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
-	conn, _, err := c.connect(ctx)
-	if err != nil {
-		return nil, err
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.timeout)
+		defer cancel()
 	}
-	defer conn.Close()
-	return c.sendResult(ctx, conn, cmd)
+	return c.zw.call(ctx, fmt.Sprintf("glm-%d", c.seq.Add(1)), cmd)
 }
+
+// Subscribe returns Z-Wave JS event messages (raw JSON) from the shared
+// connection. The channel closes when the connection drops or the reader
+// falls behind; call start_listening again after resubscribing.
+func (c *ZWaveJSUIClient) Subscribe() (<-chan []byte, func()) { return c.zw.subscribe() }
+
+// Connected reports whether the shared connection is up, and its address.
+func (c *ZWaveJSUIClient) Connected() (bool, string) { return c.zw.connected() }
 
 // GetUserCode reads a slot's status and code from the lock (wakes the lock radio).
 func (c *ZWaveJSUIClient) GetUserCode(ctx context.Context, nodeID, slot int) (json.RawMessage, error) {
@@ -293,28 +210,6 @@ func readHello(conn *websocket.Conn, wsURL string) (zwaveServerMessage, error) {
 		return hello, fmt.Errorf("unexpected greeting from %s: type=%q (is this the zwave-js-server port?)", wsURL, hello.Type)
 	}
 	return hello, nil
-}
-
-// dialHello dials and reads the greeting without negotiating a schema.
-func (c *ZWaveJSUIClient) dialHello(ctx context.Context) (*websocket.Conn, zwaveServerMessage, error) {
-	wsURL := GetZWaveJSUIURL()
-	header := http.Header{}
-	if c.apiKey != "" {
-		header.Set("Authorization", "Bearer "+c.apiKey)
-	}
-	conn, _, err := websocket.DefaultDialer.DialContext(ctx, wsURL, header)
-	if err != nil {
-		return nil, zwaveServerMessage{}, fmt.Errorf("connect to Z-Wave JS UI (%s): %w", wsURL, err)
-	}
-	if dl, ok := ctx.Deadline(); ok {
-		_ = conn.SetReadDeadline(dl)
-	}
-	hello, err := readHello(conn, wsURL)
-	if err != nil {
-		conn.Close()
-		return nil, hello, err
-	}
-	return conn, hello, nil
 }
 
 // UserCodeSlot is one User Code CC slot as Z-Wave JS knows it.

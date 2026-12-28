@@ -3,6 +3,7 @@ package lock
 
 import (
 	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -40,31 +41,65 @@ func getEnv(key, defaultValue string) string {
 	return defaultValue
 }
 
-var zwaveJSUIWSURL atomic.Value
+// Z-Wave JS server URL. An explicit URL (add-on option, Settings, or the
+// ZWAVE_JS_UI_WS_URL environment variable) is used as-is; with none, the URL is
+// discovered by probing the usual addresses (see zwave_discovery.go).
+var (
+	explicitZWaveURL   atomic.Value // string; "" = discover
+	discoveredZWaveURL atomic.Value // string; last address that answered
+	zwaveURLGen        atomic.Uint64
+)
 
 func init() {
-	zwaveJSUIWSURL.Store(defaultZWaveJSUIWSURL())
+	explicitZWaveURL.Store(strings.TrimSpace(os.Getenv("ZWAVE_JS_UI_WS_URL")))
+	discoveredZWaveURL.Store("")
 }
 
-func defaultZWaveJSUIWSURL() string {
-	return getEnv("ZWAVE_JS_UI_WS_URL", "ws://localhost:3000")
-}
+var zwaveURLFromOption atomic.Bool
 
-// SetZWaveJSUIURL overrides the runtime Z-Wave JS UI websocket URL.
-// Accepts ws:// or wss:// URLs; empty values reset to the default.
-func SetZWaveJSUIURL(url string) {
-	if url == "" {
-		url = defaultZWaveJSUIWSURL()
+// SetZWaveJSUIURL sets an explicit Z-Wave JS server URL (ws:// or wss://).
+// An empty value switches to automatic discovery. The shared connection
+// reconnects to the new address. It returns false, changing nothing, when
+// the URL comes from the add-on configuration (see PinZWaveJSUIURL).
+func SetZWaveJSUIURL(url string) bool {
+	if zwaveURLFromOption.Load() {
+		return false
 	}
-	zwaveJSUIWSURL.Store(url)
+	explicitZWaveURL.Store(strings.TrimSpace(url))
+	zwaveURLGen.Add(1)
+	return true
 }
 
-// GetZWaveJSUIURL returns the currently configured Z-Wave JS UI websocket URL.
+// PinZWaveJSUIURL sets the URL from the add-on configuration; the Settings
+// page can't change it until the option is cleared and the add-on restarted.
+func PinZWaveJSUIURL(url string) {
+	explicitZWaveURL.Store(strings.TrimSpace(url))
+	zwaveURLFromOption.Store(true)
+	zwaveURLGen.Add(1)
+}
+
+// ZWaveJSUIURLFromOption reports whether the add-on configuration sets the URL.
+func ZWaveJSUIURLFromOption() bool { return zwaveURLFromOption.Load() }
+
+// ZWaveJSUIURLIsAuto reports whether the URL is discovered rather than set.
+func ZWaveJSUIURLIsAuto() bool { return explicitZWaveURL.Load().(string) == "" }
+
+// GetZWaveJSUIURL returns the Z-Wave JS server URL in use: the explicit one,
+// else the last discovered one, else the first address discovery tries.
 func GetZWaveJSUIURL() string {
-	if v := zwaveJSUIWSURL.Load(); v != nil {
-		return v.(string)
+	if u := explicitZWaveURL.Load().(string); u != "" {
+		return u
 	}
-	return defaultZWaveJSUIWSURL()
+	if u := discoveredZWaveURL.Load().(string); u != "" {
+		return u
+	}
+	return zwaveCandidates()[0]
+}
+
+func setDiscoveredZWaveURL(u string) {
+	if discoveredZWaveURL.Swap(u) != u {
+		zwaveURLGen.Add(1)
+	}
 }
 
 // IsAddonMode returns true if running as a Home Assistant addon.

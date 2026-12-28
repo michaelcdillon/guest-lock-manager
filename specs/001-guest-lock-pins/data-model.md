@@ -116,7 +116,7 @@ Represents a subscribed rental calendar (iCal feed).
 | sync_status | TEXT | NOT NULL | 'pending', 'syncing', 'success', 'error' |
 | sync_error | TEXT | NULL | Error message if sync_status='error' |
 | enabled | BOOLEAN | NOT NULL, DEFAULT 1 | Whether calendar is active |
-| code_method | TEXT | NOT NULL, DEFAULT 'phone' | How guest codes are made: 'phone' (check-in day + phone last 4), 'dates', 'confirmation', 'random' |
+| code_method | TEXT | NOT NULL, DEFAULT 'phone' | How guest codes are made: 'phone' (check-in day + phone last 4), 'phone4' (phone last 4 only), 'dates', 'confirmation', 'random' |
 | created_at | DATETIME | NOT NULL | Creation timestamp |
 | updated_at | DATETIME | NOT NULL | Last modification timestamp |
 
@@ -188,7 +188,7 @@ Auto-generated temporary PIN derived from calendar event.
 | code_note | TEXT | NULL | Why a random code was used instead of the method |
 | confirmation_code | TEXT | NULL | From the booking's reservation link (Airbnb) |
 | reservation_url | TEXT | NULL | Link to the reservation |
-| phone_last4 | TEXT | NULL | Guest's phone last 4, from the booking description |
+| phone_last4 | TEXT | NULL | Guest's phone last 4, from the booking description (for Airbnb bookings since late October 2026 this differs from Airbnb's suggested door code) |
 | status | TEXT | NOT NULL | 'pending', 'active', 'expired' ('conflict' is allowed by the schema but not used) |
 | regeneration_eligible | BOOLEAN | NOT NULL | Unused |
 | created_at | DATETIME | NOT NULL | Creation timestamp |
@@ -270,13 +270,15 @@ Maps guest PINs to locks with sync status.
 | guest_pin_id | TEXT | FK → GuestPIN, PK | |
 | lock_id | TEXT | FK → ManagedLock, PK | |
 | slot_number | INTEGER | NOT NULL | Assigned slot on lock |
-| sync_status | TEXT | NOT NULL | 'pending', 'synced', 'failed', 'removed' |
+| sync_status | TEXT | NOT NULL | 'pending', 'synced', 'failed', 'removed' ('synced' only after the lock confirms the write on read-back) |
 | last_synced_at | DATETIME | NULL | Last successful sync |
 | error_message | TEXT | NULL | Error details if failed |
 | applied_code | TEXT | NULL | The code last confirmed in the slot (NULL = empty / never written) |
 
 Slots are assigned a day before check-in (and released again for stays more
-than two days out). The guest PIN reconciler compares the code the stay
+than two days out). A slot that was never written for a stay that hasn't
+started is also released, and reassigned, when it falls outside the lock's
+guest range or the lock stops taking guest codes. The guest PIN reconciler compares the code the stay
 should have on the lock (`pin_code` while active, nothing otherwise) with
 `applied_code` and writes or clears the difference.
 
@@ -352,7 +354,8 @@ Tokens for direct (non-ingress) API access. Only a SHA-256 hash is stored.
 Key/value strings: `default_sync_interval_min`, `min_pin_length`,
 `max_pin_length` (only while no lock reports a length), `checkin_time`,
 `checkout_time` (defaults 15:00 / 11:00), `battery_efficient_mode`,
-`batch_window_seconds`, `zwave_js_ui_ws_url`, `guest_slot_start` /
+`batch_window_seconds`, `zwave_js_ui_ws_url` (absent = discover the Z-Wave JS
+server; the add-on option overrides it), `guest_slot_start` /
 `guest_slot_end` (the shared guest range), `notify_targets` (JSON list of
 `{service, events}`).
 

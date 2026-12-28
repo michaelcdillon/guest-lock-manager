@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+
+- The Z-Wave JS server address is found automatically when `zwave_js_ui_ws_url` is blank (now the default). Home Assistant's Z-Wave JS integration is asked which server it uses, which covers the Z-Wave JS and Z-Wave JS UI add-ons whatever their hostname; `core-zwave-js:3000` and `localhost:3000` are tried if it can't say. Settings shows the address in use, whether it was discovered or configured, and whether it is connected.
+- One websocket connection to Z-Wave JS is kept open and shared by every command and by the lock monitor, instead of a new connection per command. It is kept alive with pings and reconnects on its own, re-discovering the address in automatic mode.
+
+### Fixed
+
+- The Settings page no longer fills an empty Z-Wave JS URL with `ws://localhost:3000`, which saved that address on the next save. Clearing the field now returns to automatic discovery after a restart too.
+- A URL set in the add-on configuration is no longer overridden by the Settings page until the next restart.
+
 ## 0.2.3
 
 ### Fixed

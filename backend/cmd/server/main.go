@@ -115,19 +115,31 @@ func main() {
 	lockRepo := storage.NewLockRepository(db)
 	staticPINRepo := storage.NewStaticPINRepository(db)
 
-	// Configure Z-Wave JS UI URL in priority order: add-on option -> persisted setting -> env/default.
+	// Z-Wave JS server URL in priority order: add-on option -> Settings ->
+	// ZWAVE_JS_UI_WS_URL -> discovered automatically (all of the first three
+	// blank). Discovery asks Home Assistant's Z-Wave JS integration first.
+	lock.SetZWaveURLSource(lock.NewHAClient(lock.DefaultConfig()).ZWaveServerURL)
 	if opts := loadAddonOptions(); opts.ZWaveJSUIWSURL != "" {
-		lock.SetZWaveJSUIURL(opts.ZWaveJSUIWSURL)
+		lock.PinZWaveJSUIURL(opts.ZWaveJSUIWSURL)
 	} else if url, err := loadSetting(context.Background(), db, "zwave_js_ui_ws_url"); err == nil && url != "" {
 		lock.SetZWaveJSUIURL(url)
 	}
 
-	// Log Z-Wave JS UI reachability at startup
-	zwURL := lock.GetZWaveJSUIURL()
-	if ok := lock.IsZWaveJSUIAvailable(context.Background()); ok {
-		log.Printf("Z-Wave JS UI reachable at %s", zwURL)
-	} else {
-		log.Printf("Z-Wave JS UI NOT reachable at %s", zwURL)
+	// Log Z-Wave JS reachability at startup (discovers the server in auto mode).
+	{
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		mode := "configured"
+		if lock.ZWaveJSUIURLIsAuto() {
+			mode = "discovered"
+		}
+		if lock.IsZWaveJSUIAvailable(ctx) {
+			log.Printf("Z-Wave JS server reachable at %s (%s)", lock.GetZWaveJSUIURL(), mode)
+		} else if mode == "discovered" {
+			log.Printf("Z-Wave JS server not found; set zwave_js_ui_ws_url in the add-on configuration if it isn't at a usual address")
+		} else {
+			log.Printf("Z-Wave JS server NOT reachable at %s (configured)", lock.GetZWaveJSUIURL())
+		}
+		cancel()
 	}
 
 	// Initialize services with default settings

@@ -1684,4 +1684,11 @@ components:
         checkout_time: { type: string, example: '11:00' }
         battery_efficient_mode: { type: string, example: 'true' }
         batch_window_seconds: { type: string, example: '30' }
-        zwave_js_ui_ws_url: { type: string, example: 'ws://localhost:3000' }
+        zwave_js_ui_ws_url:
+          type: string
+          example: ''
+          description: Saved Z-Wave JS server URL. Empty means discover it (Home Assistant's Z-Wave JS integration, then ws://core-zwave-js:3000 and ws://localhost:3000). Ignored while the add-on option sets the URL.
+        zwave_js_ui_ws_url_effective: { type: string, readOnly: true, example: 'ws://core-zwave-js:3000', description: The server address in use }
+        zwave_js_ui_ws_url_auto: { type: boolean, readOnly: true, description: No URL is set, so the address is discovered }
+        zwave_js_ui_ws_url_from_option: { type: boolean, readOnly: true, description: The add-on option sets the URL; Settings can't change it }
+        zwave_connected: { type: boolean, readOnly: true, description: The shared connection to the Z-Wave JS server is up }

@@ -106,7 +106,7 @@
 
 **Integration Points**:
 1. `/api/supervisor/` - Addon configuration, health checks
-2. `/api/` - Entity states, service calls (lock.set_usercode)
+2. `/api/` - Entity states, service calls (lock.set_usercode; Home Assistant core does not provide it, so Z-Wave locks use `zwave_js.set_lock_usercode` as the fallback to direct Z-Wave JS writes)
 3. `/api/websocket` - Real-time lock state changes
 
 ### 8. Direct Protocol Integration

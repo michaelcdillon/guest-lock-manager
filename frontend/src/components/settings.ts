@@ -181,9 +181,17 @@ export async function Settings(): Promise<string> {
                 </div>
                 <label class="form-label" for="zwaveWsUrl">WebSocket URL</label>
                 <input type="text" class="form-control" id="zwaveWsUrl"
-                  value="${settings.zwave_js_ui_ws_url || 'ws://localhost:3000'}"
-                  placeholder="ws://localhost:3000">
-                <div class="form-text">Full websocket URL to reach Z-Wave JS UI.</div>
+                  value="${escapeHtml(settings.zwave_js_ui_ws_url_from_option ? (settings.zwave_js_ui_ws_url_effective ?? '') : (settings.zwave_js_ui_ws_url || ''))}"
+                  placeholder="Automatic"
+                  ${settings.zwave_js_ui_ws_url_from_option ? 'disabled' : ''}>
+                <div class="form-text">
+                  ${settings.zwave_js_ui_ws_url_from_option
+                    ? 'Set in the add-on configuration (<code>zwave_js_ui_ws_url</code>); clear it there and restart the add-on to change it here or use automatic discovery.'
+                    : 'Leave blank to find the Z-Wave JS server automatically. Set a full websocket URL (e.g. <code>ws://host:3000</code>) only if it isn\'t at a usual address.'}
+                  ${settings.zwave_js_ui_ws_url_effective
+                    ? `<br>In use: <code>${escapeHtml(settings.zwave_js_ui_ws_url_effective)}</code> (${settings.zwave_js_ui_ws_url_auto ? 'discovered' : 'configured'}, ${settings.zwave_connected ? 'connected' : 'not connected'})`
+                    : ''}
+                </div>
                 <p class="form-text mb-0">Direct Z-Wave communication for battery efficiency</p>
               </div>
               <hr>

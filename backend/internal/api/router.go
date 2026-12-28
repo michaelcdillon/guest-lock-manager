@@ -140,8 +140,12 @@ func NewRouterWithServices(
 	}
 
 	// Settings endpoints
-	api.HandleFunc("/settings", handlers.GetSettings(db)).Methods("GET")
-	api.HandleFunc("/settings", handlers.UpdateSettings(db)).Methods("PUT")
+	var zwState handlers.ZWaveConnState
+	if monitor != nil {
+		zwState = monitor
+	}
+	api.HandleFunc("/settings", handlers.GetSettings(db, zwState)).Methods("GET")
+	api.HandleFunc("/settings", handlers.UpdateSettings(db, zwState)).Methods("PUT")
 
 	// Serve static frontend files
 	r.PathPrefix("/").Handler(cacheHeaders(http.FileServer(http.Dir(staticDir))))
