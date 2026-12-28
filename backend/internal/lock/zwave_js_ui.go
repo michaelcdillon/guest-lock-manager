@@ -3,6 +3,7 @@ package lock
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -515,11 +516,17 @@ func (c *ZWaveJSUIClient) readUserCode(ctx context.Context, nodeID, slot int) (s
 	return r.Response.UserIDStatus, r.Response.UserCode, nil
 }
 
+// ErrUnconfirmed means a write was sent but the lock never answered the
+// read-back, so the code can't be confirmed on the lock. User Code CC v1 over
+// S0 has no supervision: the send only proves the radio delivered the frame,
+// and a lock that has lost its secure session drops it silently.
+var ErrUnconfirmed = errors.New("the lock didn't answer when the slot was read back, so the change can't be confirmed on the lock")
+
 // verifyUserCode reads a slot back after a write. want == "" means the slot
 // should be empty. Locks can accept a Set at the Z-Wave level and still
 // refuse it (Schlage rejects a code already used in another slot), so a
 // mismatch is an error. If the lock never answers the read, the write is
-// accepted with a warning rather than failed.
+// unconfirmed (ErrUnconfirmed), not assumed to have worked.
 func (c *ZWaveJSUIClient) verifyUserCode(ctx context.Context, nodeID, slot int, want string) error {
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
@@ -544,8 +551,8 @@ func (c *ZWaveJSUIClient) verifyUserCode(ctx context.Context, nodeID, slot int, 
 		}
 		return fmt.Errorf("slot %d reads back status %d with a different code", slot, *status)
 	}
-	log.Printf("Z-Wave JS UI: could not read back node %d slot %d to verify; assuming the write took", nodeID, slot)
-	return nil
+	log.Printf("Z-Wave JS UI: node %d didn't answer the read-back of slot %d; the write is unconfirmed", nodeID, slot)
+	return fmt.Errorf("slot %d: %w", slot, ErrUnconfirmed)
 }
 
 // SetConfigParam writes a Configuration CC parameter (wakes the lock) and

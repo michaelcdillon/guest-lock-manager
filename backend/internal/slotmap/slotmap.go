@@ -33,6 +33,8 @@ type LockReader interface {
 	Queue(op lock.PINOperation)
 	// SetPinLength writes the lock's user code length setting.
 	SetPinLength(ctx context.Context, lockID string, length int) (int, error)
+	// WriteWarning describes a lock that stopped confirming code changes.
+	WriteWarning(lockID string) string
 }
 
 // StaticSync is the part of the static PIN scheduler the slot map needs.
@@ -122,6 +124,9 @@ type LockMap struct {
 	GuestEnd     int    `json:"guest_slot_end"`
 	Readable     bool   `json:"readable"`
 	ReadError    string `json:"read_error,omitempty"`
+	// WriteWarning: recent writes to this lock got no answer on read-back,
+	// so its codes (and the cached slots shown) may be out of date.
+	WriteWarning string `json:"write_warning,omitempty"`
 	KnownSlots   int    `json:"known_slots"`
 	HidesCodes   bool   `json:"hides_codes"`
 	// PinLength is the configured code length (0 = unknown); PinLengthSource
@@ -775,7 +780,7 @@ func (s *Service) render(locks []*lockData, p *plan, reveal bool) (*Map, []Confl
 		lm := LockMap{
 			LockID: l.ID, Name: l.Name, EntityID: l.EntityID, Protocol: l.Protocol,
 			TotalSlots: l.Total, TotalSlotsSource: l.TotalSource, GuestEnabled: l.GuestEnabled, GuestStart: l.GuestStart, GuestEnd: l.GuestEnd,
-			Readable: l.Readable, ReadError: l.ReadErr, Scan: s.scanStatus(l.ID),
+			Readable: l.Readable, ReadError: l.ReadErr, WriteWarning: s.locks.WriteWarning(l.ID), Scan: s.scanStatus(l.ID),
 			PinLength: l.PinLength, PinLengthSource: l.PinLengthSource, HasPinLengthParam: l.HasPinLengthParam,
 		}
 		if policy != nil {

@@ -88,7 +88,9 @@ func ListGuestPins(db *storage.DB, sync *calendar.SyncService) http.HandlerFunc 
 			args = append(args, st)
 		}
 		if r.URL.Query().Get("scope") != "all" {
-			q += " AND gp.valid_until > ?"
+			// Cancelled bookings (dropped from the feed) only show under
+			// "Show past bookings".
+			q += " AND gp.valid_until > ? AND gp.cancelled = 0"
 			args = append(args, time.Now().Add(-48*time.Hour).UTC())
 		}
 		q += " ORDER BY gp.valid_from"

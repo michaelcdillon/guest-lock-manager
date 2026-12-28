@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.2
+
+### Fixed
+
+- A code write is no longer reported as synced when the lock does not confirm it. A Z-Wave lock that has lost its secure session acknowledges writes but ignores them and never answers when the slot is read back; such writes were previously assumed to have worked. They are now marked failed and retried, and the Home Assistant fallback is skipped for them, since it sends the same command without checking.
+- Cancelled bookings are no longer listed on the Guests page next to the bookings that replaced them. They are shown with "Show past and cancelled bookings".
+
+### Added
+
+- A "Not confirming code changes" alert on the lock card and on Lock PIN Management for a lock whose recent writes got no answer when read back. The codes on such a lock, and the slots shown for it, may be out of date.
+
 ## 0.2.1
 
 ### Fixed

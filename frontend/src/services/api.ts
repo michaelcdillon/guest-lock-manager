@@ -315,6 +315,8 @@ export interface LockSlotMap {
   guest_slot_end: number;
   readable: boolean;
   read_error?: string;
+  /** Recent writes got no answer on read-back: codes may not be on the lock. */
+  write_warning?: string;
   known_slots: number;
   hides_codes: boolean;
   pin_length: number;

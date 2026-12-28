@@ -374,6 +374,10 @@ function renderLockHead(l: LockSlotMap): string {
   } else {
     status = `<div class="small sm-muted">All slots read${now.hides_codes ? ' · lock hides codes' : ''}</div>`;
   }
+  if (now.write_warning) {
+    status = `<div class="badge bg-danger text-wrap text-start mb-1" title="${esc(now.write_warning)}">Not confirming code changes</div>
+      <div class="small text-danger">${esc(now.write_warning)}</div>${status}`;
+  }
   const guestPart = l.guest_slot_start > 0
     ? `guest ${l.guest_slot_start}–${l.guest_slot_end}`
     : 'no guest slots (lock too small for the guest range)';

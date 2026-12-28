@@ -153,7 +153,7 @@ function render(): string {
           to checkout; give a guest an early check-in or late checkout here.</p>
       </div>
       <label class="form-check-label d-flex align-items-center gap-2">
-        <input type="checkbox" class="form-check-input m-0" data-g-act="show-all" ${st.showAll ? 'checked' : ''}> Show past bookings
+        <input type="checkbox" class="form-check-input m-0" data-g-act="show-all" ${st.showAll ? 'checked' : ''}> Show past and cancelled bookings
       </label>
     </div>
     ${st.error ? `<div class="alert alert-danger">${esc(st.error)}</div>` : ''}

@@ -531,6 +531,9 @@ func (m *Monitor) Status(ctx context.Context) ([]LockStatus, error) {
 		if st.BatteryLow {
 			st.Alerts = append(st.Alerts, "Battery low")
 		}
+		if m.mgr.WriteWarning(l.ID) != "" {
+			st.Alerts = append(st.Alerts, "Not confirming code changes")
+		}
 		if ev, err := m.Events(ctx, l.ID, 1); err == nil && len(ev) > 0 {
 			st.LastActivity = &ev[0]
 		}

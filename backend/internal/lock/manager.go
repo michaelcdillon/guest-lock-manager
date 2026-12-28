@@ -26,6 +26,52 @@ type Manager struct {
 	batchMu     sync.Mutex
 	batchWindow time.Duration
 	batchTimer  *time.Timer
+
+	// unconfirmed counts writes per lock that the lock never confirmed on
+	// read-back, since the last confirmed one (see WriteWarning).
+	healthMu    sync.Mutex
+	unconfirmed map[string]*unconfirmedWrites
+}
+
+type unconfirmedWrites struct {
+	count int
+	last  time.Time
+}
+
+// WriteWarning describes a lock that stopped confirming code changes, or ""
+// when its last write was confirmed. A Z-Wave lock that has lost its secure
+// (S0/S2) session still acknowledges writes but ignores them and never
+// answers reads, so its codes and Z-Wave JS's cached values go stale.
+func (m *Manager) WriteWarning(lockID string) string {
+	m.healthMu.Lock()
+	defer m.healthMu.Unlock()
+	u := m.unconfirmed[lockID]
+	if u == nil {
+		return ""
+	}
+	return fmt.Sprintf("Not confirming code changes: %d write(s) since %s got no answer when read back, so codes may not be on the lock and the slots shown may be out of date. Try the code at the keypad; pulling the batteries for 30 seconds, or re-including the lock with security in Z-Wave JS, usually fixes it.",
+		u.count, u.last.Local().Format("Jan 2 15:04"))
+}
+
+// noteWrite records whether a direct write to a lock was confirmed.
+func (m *Manager) noteWrite(lockID string, err error) {
+	m.healthMu.Lock()
+	defer m.healthMu.Unlock()
+	switch {
+	case err == nil:
+		delete(m.unconfirmed, lockID)
+	case errors.Is(err, ErrUnconfirmed):
+		if m.unconfirmed == nil {
+			m.unconfirmed = map[string]*unconfirmedWrites{}
+		}
+		u := m.unconfirmed[lockID]
+		if u == nil {
+			u = &unconfirmedWrites{}
+			m.unconfirmed[lockID] = u
+		}
+		u.count++
+		u.last = time.Now()
+	}
 }
 
 // PINOperation represents a pending PIN operation on a lock.
@@ -232,20 +278,26 @@ func (m *Manager) flushBatch() {
 				op.Started()
 			}
 			var err error
+			// The Home Assistant fallback can't help a lock that took the
+			// write but didn't confirm it: it sends the same command with no
+			// read-back, and would wrongly report success.
 			if op.Operation == "set" {
 				err = primary.Set(ctx, op.SlotNumber, op.PINCode)
-				if err != nil && fallback != nil {
+				if err != nil && fallback != nil && !errors.Is(err, ErrUnconfirmed) {
 					log.Printf("Direct PIN set failed via %s for lock %s slot %d; falling back: %v", primary.Name(), lockID, op.SlotNumber, err)
 					err = fallback.Set(ctx, op.SlotNumber, op.PINCode)
 				}
 			} else {
 				err = primary.Clear(ctx, op.SlotNumber)
-				if err != nil && fallback != nil {
+				if err != nil && fallback != nil && !errors.Is(err, ErrUnconfirmed) {
 					log.Printf("Direct PIN clear failed via %s for lock %s slot %d; falling back: %v", primary.Name(), lockID, op.SlotNumber, err)
 					err = fallback.Clear(ctx, op.SlotNumber)
 				}
 			}
 
+			if primary.Name() == "zwave_js_ui" {
+				m.noteWrite(lockID, err)
+			}
 			if err == nil {
 				log.Printf("PIN %s succeeded via %s on lock %s slot %d", op.Operation, primary.Name(), lockID, op.SlotNumber)
 			}
