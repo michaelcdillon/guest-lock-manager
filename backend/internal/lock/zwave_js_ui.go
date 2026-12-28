@@ -183,6 +183,9 @@ func (c *ZWaveJSUIClient) Invoke(ctx context.Context, cmd map[string]any) (json.
 // falls behind; call start_listening again after resubscribing.
 func (c *ZWaveJSUIClient) Subscribe() (<-chan []byte, func()) { return c.zw.subscribe() }
 
+// Close stops the shared connection for good.
+func (c *ZWaveJSUIClient) Close() { c.zw.close() }
+
 // Connected reports whether the shared connection is up, and its address.
 func (c *ZWaveJSUIClient) Connected() (bool, string) { return c.zw.connected() }
 

@@ -32,6 +32,8 @@ func NewDiscovery(haClient *HAClient) *Discovery {
 
 // DiscoverLocks finds all compatible locks in Home Assistant.
 func (d *Discovery) DiscoverLocks(ctx context.Context) ([]DiscoveredLock, error) {
+	// A lock may have been added or re-included: re-read the registries.
+	InvalidateRegistryCache()
 	entities, err := d.haClient.GetLocks(ctx)
 	if err != nil {
 		return nil, err

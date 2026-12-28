@@ -57,6 +57,8 @@ func probeZWaveServer(ctx context.Context, url, apiKey string) bool {
 		_ = conn.SetReadDeadline(dl)
 	}
 	_, err = readHello(conn, url)
+	// Close politely so the server doesn't log an abnormal close (1006).
+	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
 	return err == nil
 }
 

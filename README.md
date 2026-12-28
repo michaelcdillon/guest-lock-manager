@@ -192,7 +192,12 @@ command. It sends a ping every 30 seconds and reconnects with a growing delay
 address is discovered at startup and again after repeated failed connections.
 The address comes from, in order: the add-on option `zwave_js_ui_ws_url`, the
 **Settings** page, the `ZWAVE_JS_UI_WS_URL` environment variable, then
-discovery. A URL set in the add-on option can't be changed on the Settings
+discovery. Availability checks (the Settings page status, lock discovery)
+answer from the shared connection while it is up.
+
+Which Home Assistant lock entity belongs to which Z-Wave node is read from
+Home Assistant's entity and device registries and kept for 15 minutes; **Discover
+locks** re-reads it at once, e.g. after a lock is re-included. A URL set in the add-on option can't be changed on the Settings
 page; clearing the Settings field returns to discovery.
 
 ### Writing codes to locks

@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -20,6 +22,45 @@ import (
 type HAClient struct {
 	config     Config
 	httpClient *http.Client
+
+	// Cached entity -> Z-Wave node id map from the HA registries (see
+	// getRegistryNodeIDs): reading them downloads every entity and device.
+	regMu  sync.Mutex
+	reg    map[string]int
+	regAt  time.Time
+	regGen uint64
+	regOK  bool
+}
+
+// The registry map is re-read after registryTTL, after registryRetry when the
+// last read failed, and at once after InvalidateRegistryCache.
+const (
+	registryTTL   = 15 * time.Minute
+	registryRetry = time.Minute
+)
+
+var registryGen atomic.Uint64
+
+// InvalidateRegistryCache makes every client re-read the HA registries on its
+// next lookup, e.g. after locks were discovered or re-included.
+func InvalidateRegistryCache() { registryGen.Add(1) }
+
+// getRegistryNodeIDs returns the entity -> Z-Wave node id map, cached.
+func (c *HAClient) getRegistryNodeIDs(ctx context.Context) map[string]int {
+	c.regMu.Lock()
+	defer c.regMu.Unlock()
+	ttl := registryTTL
+	if !c.regOK {
+		ttl = registryRetry
+	}
+	if !c.regAt.IsZero() && time.Since(c.regAt) < ttl && c.regGen == registryGen.Load() {
+		return c.reg
+	}
+	c.regGen = registryGen.Load()
+	c.reg = c.fetchRegistryNodeIDs(ctx)
+	c.regOK = c.reg != nil
+	c.regAt = time.Now()
+	return c.reg
 }
 
 // NewHAClient creates a new Home Assistant API client.
@@ -201,9 +242,9 @@ func (c *HAClient) callService(ctx context.Context, domain, service string, data
 	return nil
 }
 
-// getRegistryNodeIDs fetches entity->node_id mappings from the HA registry via websocket.
+// fetchRegistryNodeIDs fetches entity->node_id mappings from the HA registry via websocket.
 // Only works in add-on mode (Supervisor token). Returns nil on any error.
-func (c *HAClient) getRegistryNodeIDs(ctx context.Context) map[string]int {
+func (c *HAClient) fetchRegistryNodeIDs(ctx context.Context) map[string]int {
 	if !c.config.IsAddonMode() {
 		log.Printf("Registry lookup skipped: not running as addon (no Supervisor token).")
 		return nil

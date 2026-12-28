@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+### Fixed
+
+- The status check on the Settings page no longer opens a separate connection to Z-Wave JS each time; it uses the shared connection's state. A connection opened only to check an address is closed cleanly, so Z-Wave JS no longer logs an abnormal close (1006) for it.
+- Home Assistant's entity and device registries are no longer downloaded on every lock write batch (about once a minute). The lock-to-Z-Wave-node map is kept for 15 minutes (1 minute after a failed read) and re-read at once when locks are discovered.
+
 ## 0.3.0
 
 ### Added

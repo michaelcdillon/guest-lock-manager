@@ -24,6 +24,8 @@ type zwaveConn struct {
 	apiKey string
 
 	startOnce sync.Once
+	ctx       context.Context
+	cancel    context.CancelFunc
 
 	mu      sync.Mutex
 	conn    *websocket.Conn
@@ -50,19 +52,59 @@ const (
 	zwaveEventBuffer  = 512
 )
 
+// liveConns are the shared connections in this process, so availability
+// checks can answer from them instead of opening a probe connection.
+var (
+	liveConnsMu sync.Mutex
+	liveConns   []*zwaveConn
+)
+
+// sharedConnectionUp reports whether a shared connection is up, and its address.
+func sharedConnectionUp() (bool, string) {
+	liveConnsMu.Lock()
+	defer liveConnsMu.Unlock()
+	for _, z := range liveConns {
+		if ok, u := z.connected(); ok {
+			return true, u
+		}
+	}
+	return false, ""
+}
+
 func newZWaveConn(apiKey string) *zwaveConn {
-	return &zwaveConn{
+	ctx, cancel := context.WithCancel(context.Background())
+	z := &zwaveConn{
+		ctx:     ctx,
+		cancel:  cancel,
 		apiKey:  apiKey,
 		up:      make(chan struct{}),
 		down:    make(chan struct{}),
 		pending: map[string]chan zwaveServerMessage{},
 		subs:    map[chan []byte]struct{}{},
 	}
+	liveConnsMu.Lock()
+	liveConns = append(liveConns, z)
+	liveConnsMu.Unlock()
+	return z
 }
 
 // start runs the connection loop once, on first use, for the life of the process.
 func (z *zwaveConn) start() {
-	z.startOnce.Do(func() { go z.run(context.Background()) })
+	z.startOnce.Do(func() { go z.run(z.ctx) })
+}
+
+// close stops the connection for good (the add-on never does; tests and
+// one-shot tools do).
+func (z *zwaveConn) close() {
+	z.cancel()
+	liveConnsMu.Lock()
+	defer liveConnsMu.Unlock()
+	for i, c := range liveConns {
+		if c == z {
+			liveConns = append(liveConns[:i], liveConns[i+1:]...)
+			break
+		}
+	}
 }
 
 func (z *zwaveConn) run(ctx context.Context) {

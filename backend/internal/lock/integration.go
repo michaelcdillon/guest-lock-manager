@@ -10,8 +10,12 @@ import (
 // We keep timeouts short to avoid delaying discovery/status endpoints.
 
 // IsZWaveJSUIAvailable returns true if a Z-Wave JS server answers at the
-// configured URL or, in automatic mode, at a discovered one.
+// configured URL or, in automatic mode, at a discovered one. While the shared
+// connection is up it answers from that, without opening another connection.
 func IsZWaveJSUIAvailable(ctx context.Context) bool {
+	if ok, u := sharedConnectionUp(); ok && u == GetZWaveJSUIURL() {
+		return true
+	}
 	if probeZWaveServer(ctx, GetZWaveJSUIURL(), getEnv("ZWAVE_JS_UI_API_KEY", "")) {
 		return true
 	}

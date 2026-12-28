@@ -92,6 +92,7 @@ func TestSharedConnectionReusedAndRoutesResults(t *testing.T) {
 	f := newFakeZWaveServer(t)
 	useURL(t, f.url())
 	c := NewZWaveJSUIClient()
+	t.Cleanup(c.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -132,6 +133,7 @@ func TestSharedConnectionEventsAndReconnect(t *testing.T) {
 	f := newFakeZWaveServer(t)
 	useURL(t, f.url())
 	c := NewZWaveJSUIClient()
+	t.Cleanup(c.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -259,5 +261,81 @@ func TestZWaveServerURLFromHomeAssistant(t *testing.T) {
 	}
 	if _, err := NewHAClient(Config{BaseURL: ha.URL, Token: "wrong", Timeout: 5 * time.Second}).ZWaveServerURL(context.Background()); err == nil {
 		t.Error("bad token accepted")
+	}
+}
+
+// While the shared connection is up, availability checks (status page, lock
+// discovery) answer from it without opening another connection.
+func TestAvailabilityUsesSharedConnection(t *testing.T) {
+	f := newFakeZWaveServer(t)
+	useURL(t, f.url())
+	c := NewZWaveJSUIClient()
+	t.Cleanup(c.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := c.Invoke(ctx, map[string]any{"command": "echo", "n": 1}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		if !IsZWaveJSUIAvailable(ctx) {
+			t.Fatal("not available")
+		}
+	}
+	if n := f.conns.Load(); n != 1 {
+		t.Errorf("%d connections after 5 availability checks, want 1 (the shared one)", n)
+	}
+}
+
+// fakeRegistry serves HA's entity and device registries over the add-on
+// websocket path and counts how often they are downloaded.
+func fakeRegistry(t *testing.T, fetches *atomic.Int32) *httptest.Server {
+	up := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_ = conn.WriteJSON(map[string]any{"type": "auth_required"})
+		var m map[string]any
+		if conn.ReadJSON(&m) != nil {
+			return
+		}
+		_ = conn.WriteJSON(map[string]any{"type": "auth_ok"})
+		for conn.ReadJSON(&m) == nil {
+			switch m["type"] {
+			case "config/entity_registry/list":
+				fetches.Add(1)
+				_ = conn.WriteJSON(map[string]any{"id": m["id"], "type": "result", "success": true, "result": []any{
+					map[string]any{"entity_id": "lock.back_door_2", "device_id": "d16"}}})
+			case "config/device_registry/list":
+				_ = conn.WriteJSON(map[string]any{"id": m["id"], "type": "result", "success": true, "result": []any{
+					map[string]any{"id": "d16", "identifiers": []any{[]any{"zwave_js", "4247086588-16"}}}}})
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// The registries are read once and reused, until they expire or locks are
+// discovered again.
+func TestRegistryNodeIDsCached(t *testing.T) {
+	var fetches atomic.Int32
+	srv := fakeRegistry(t, &fetches)
+	c := NewHAClient(Config{BaseURL: srv.URL + "/core", SupervisorToken: "tok", Timeout: 5 * time.Second})
+	ctx := context.Background()
+	for i := 0; i < 3; i++ {
+		if got := c.getRegistryNodeIDs(ctx); got["lock.back_door_2"] != 16 {
+			t.Fatalf("node ids = %v", got)
+		}
+	}
+	if n := fetches.Load(); n != 1 {
+		t.Errorf("registry read %d times for 3 lookups, want 1", n)
+	}
+	InvalidateRegistryCache()
+	c.getRegistryNodeIDs(ctx)
+	if n := fetches.Load(); n != 2 {
+		t.Errorf("registry read %d times after invalidation, want 2", n)
 	}
 }

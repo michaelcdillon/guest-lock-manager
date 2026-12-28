@@ -28,7 +28,7 @@ The add-on now behaves as follows where it differs from the first draft below
 - **Added since the draft**: Guests page, dashboard, live lock status and
   lock/unlock, Check locks for static PINs, scheduled static PINs cleared outside
   their windows, Home Assistant notifications, API tokens for non-sidebar access.
-- **Changes on 2026-12-23 to 2026-12-27** (versions 0.1.1 to 0.3.0):
+- **Changes on 2026-12-23 to 2026-12-27** (versions 0.1.1 to 0.3.1):
   - The sidebar panel is named "Guest Lock Manager" and shown to every Home
     Assistant user, not only administrators.
   - A "phone last 4 only" code method gives the phone last 4 without the
@@ -46,7 +46,9 @@ The add-on now behaves as follows where it differs from the first draft below
     Assistant's Z-Wave JS integration is asked which server it uses, then
     `ws://core-zwave-js:3000` and `ws://localhost:3000` are tried. One shared,
     kept-alive websocket connection carries every Z-Wave JS command and the
-    lock monitor's events (0.3.0).
+    lock monitor's events (0.3.0). Availability checks answer from that
+    connection, and the lock-to-node map from Home Assistant's registries is
+    cached for 15 minutes and re-read on lock discovery (0.3.1).
   - Airbnb's "suggested door code" is the guest's real phone last 4, which the
     calendar feed doesn't carry since Airbnb introduced temporary phone numbers
     (late October 2026); the phone methods can't reproduce it.
